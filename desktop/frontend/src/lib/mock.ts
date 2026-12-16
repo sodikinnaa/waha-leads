@@ -1,0 +1,141 @@
+// Data contoh untuk mengerjakan tampilan di browser. Semua nama dan nomor fiktif.
+import type { Account, Api, Lead, LeadPatch, Message, Status } from "./api";
+
+const now = Math.floor(Date.now() / 1000);
+const H = 3600;
+const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date());
+const day = (n: number) => {
+  const d = new Date(today + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+
+const names = [
+  "Bimbel Cahaya Ilmu", "Kursus Bahasa Lentera", "Les Privat Pelangi", "Bimbel Juara Kedaton",
+  "Rumah Belajar Nusa", "Kursus Komputer Delta", "Bimbel Prima Rajabasa", "English Corner Way Halim",
+  "Lembaga Kursus Sinar", "Bimbel Garuda Cendekia", "Kursus Menjahit Melati", "Les Matematika Pintar",
+  "Bimbel Bintang Sukarame", "Kursus Mengemudi Lancar", "Akademi Musik Nada", "Bimbel Tunas Bangsa",
+  "Kursus Desain Kreasi", "Les Calistung Ceria", "Bimbel Mitra Prestasi", "Kursus Bahasa Arab Hikmah",
+  "Bimbel Puncak Ilmu", "Sanggar Tari Lestari", "Kursus Akuntansi Teliti", "Bimbel Gemilang Kemiling",
+];
+const catOf = (n: string) =>
+  n.startsWith("Bimbel") ? "Bimbel" : n.startsWith("Les") ? "Les privat" : n.includes("Bahasa") || n.includes("English") ? "Kursus bahasa" : n.includes("Komputer") || n.includes("Desain") ? "Kursus komputer" : "Kursus";
+const plan: [Status, number, number, number][] = [
+  // status, follow up (hari dari sekarang, 99 = kosong), jam sejak masuk, jam sejak keluar
+  ["minat", 0, 20, 22], ["membalas", -2, 50, 52], ["minat", -1, 30, 26], ["sudah_dichat", 0, 0, 72],
+  ["belum_dichat", 99, 0, 0], ["membalas", 0, 4, 5], ["deal", 99, 120, 118], ["tidak_minat", 99, 200, 210],
+  ["sudah_dichat", 2, 0, 30], ["belum_dichat", 99, 0, 0], ["minat", 3, 70, 69], ["belum_dichat", 99, 0, 0],
+  ["sudah_dichat", -3, 0, 100], ["belum_dichat", 99, 0, 0], ["membalas", 1, 10, 12], ["belum_dichat", 99, 0, 0],
+  ["sudah_dichat", 99, 0, 8], ["belum_dichat", 99, 0, 0], ["minat", -4, 150, 140], ["belum_dichat", 99, 0, 0],
+  ["sudah_dichat", 5, 0, 48], ["belum_dichat", 99, 0, 0], ["membalas", 99, 2, 3], ["belum_dichat", 99, 0, 0],
+];
+
+let leads: Lead[] = names.map((name, i) => {
+  const [status, fu, inH, outH] = plan[i];
+  return {
+    id: i + 1,
+    phone: "628" + String(1271000000 + ((i * 48271) % 899999999)),
+    name,
+    category: catOf(name),
+    address: ["Rajabasa", "Kedaton", "Way Halim", "Sukarame", "Kemiling"][i % 5] + ", Bandar Lampung",
+    source: i === 22 ? "whatsapp_masuk" : "google_maps",
+    status,
+    notes: status === "minat" ? `${day(-2)}: tanya harga paket absensi + tagihan SPP` : "",
+    next_followup: fu === 99 ? "" : day(fu),
+    last_inbound_at: inH ? now - inH * H : 0,
+    last_outbound_at: outH ? now - outH * H : 0,
+  };
+});
+
+const messages: Record<number, Message[]> = {
+  1: [
+    { server: "vps1", session: "nomor1", chat_id: "", from_me: true, ts: now - 22 * H,
+      body: "Selamat siang Kak, saya lihat Bimbel Cahaya Ilmu di Google Maps. Boleh tanya, urusan admin mana yang paling makan waktu: absensi, hitung honor tutor, atau tagihan SPP?" },
+    { server: "vps1", session: "nomor1", chat_id: "", from_me: false, ts: now - 20 * H,
+      body: "Tagihan SPP kak, sering telat dan nyatetnya manual di buku" },
+    { server: "vps1", session: "nomor1", chat_id: "", from_me: true, ts: now - 20 * H + 600,
+      body: "Kami ada sistem yang kirim pengingat SPP otomatis ke orang tua lewat WhatsApp. Boleh saya tunjukkan 10 menit?" },
+    { server: "vps1", session: "nomor1", chat_id: "", from_me: false, ts: now - 19 * H,
+      body: "Boleh, kisaran harganya berapa ya?" },
+  ],
+};
+
+let accounts: Account[] = [
+  { server: "vps1", session: "nomor1", status: "WORKING", phone: "6281200000001", push_name: "Siap Digital", error: "" },
+  { server: "vps1", session: "nomor2", status: "WORKING", phone: "6281200000002", push_name: "Siap Digital CS", error: "" },
+  { server: "vps2", session: "nomor3", status: "SCAN_QR_CODE", phone: "", push_name: "", error: "" },
+];
+
+const wait = <T,>(v: T, ms = 150) => new Promise<T>((r) => setTimeout(() => r(structuredClone(v)), ms));
+let loggedIn = false;
+
+export const mockApi: Api = {
+  GetSettings: () => wait({ baseUrl: "https://leads.siapdigital.id", username: "admin" }),
+  Login: async (_b, _u, p) => {
+    if (p.length < 3) throw "username atau password salah";
+    loggedIn = true;
+    return wait({ expiresAt: new Date(Date.now() + 8 * 3600_000).toISOString() });
+  },
+  Logout: async () => {
+    loggedIn = false;
+  },
+  Accounts: () => wait(accounts, 400),
+  Leads: (status, q) =>
+    wait(
+      leads.filter(
+        (l) =>
+          (!status || l.status === status) &&
+          (!q || l.name.toLowerCase().includes(q.toLowerCase()) || l.phone.includes(q)),
+      ),
+    ),
+  Counts: () => {
+    const c: Record<string, number> = { belum_dichat: 0, sudah_dichat: 0, membalas: 0, minat: 0, tidak_minat: 0, deal: 0 };
+    leads.forEach((l) => c[l.status]++);
+    return wait(c);
+  },
+  Lead: (id) => {
+    const lead = leads.find((l) => l.id === id);
+    if (!lead) return Promise.reject("tidak ditemukan");
+    return wait({ lead, messages: messages[id] ?? [] });
+  },
+  UpdateLead: (id, p: LeadPatch) => {
+    leads = leads.map((l) => {
+      if (l.id !== id) return l;
+      const n = { ...l };
+      if (p.status) n.status = p.status;
+      if (p.next_followup !== undefined) n.next_followup = p.next_followup;
+      if (p.name) n.name = p.name;
+      if (p.note) n.notes = (n.notes ? n.notes + "\n" : "") + `${today}: ${p.note}`;
+      return n;
+    });
+    return wait(leads.find((l) => l.id === id)!);
+  },
+  Followups: () =>
+    wait(
+      leads
+        .filter((l) => l.next_followup && l.next_followup <= today && l.status !== "deal" && l.status !== "tidak_minat")
+        .sort((a, b) => a.next_followup.localeCompare(b.next_followup)),
+    ),
+  ImportCSVFile: () => wait({ inserted: 12, duplicates: 3, invalid: ["baris 7: nomor tidak valid: \"123\""], fileName: "leads-kemiling.csv" }, 600),
+  CreateSession: async (server, session) => {
+    accounts = [...accounts, { server, session, status: "SCAN_QR_CODE", phone: "", push_name: "", error: "" }];
+  },
+  QR: () =>
+    wait({
+      mimetype: "image/svg+xml",
+      data: btoa(
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 21 21" shape-rendering="crispEdges">${Array.from({ length: 441 }, (_, i) =>
+          ((Math.imul(i + 1, 2654435761) >>> 0) % 7) < 3 ? `<rect x="${i % 21}" y="${Math.floor(i / 21)}" width="1" height="1"/>` : "",
+        ).join("")}</svg>`,
+      ),
+    }),
+  SessionAction: async (server, session, action) => {
+    accounts = accounts.map((a) =>
+      a.server === server && a.session === session
+        ? { ...a, status: action === "restart" || action === "start" ? "WORKING" : "STOPPED" }
+        : a,
+    );
+  },
+};
+
+export const mockLoggedIn = () => loggedIn;

@@ -1,0 +1,113 @@
+// Jembatan ke fungsi Go (desktop/app.go) yang di-bind oleh Wails.
+// Kalau dibuka di browser biasa (npm run dev), pakai data contoh supaya
+// tampilan bisa dikerjakan tanpa backend.
+
+import { mockApi } from "./mock";
+
+export type Status = "belum_dichat" | "sudah_dichat" | "membalas" | "minat" | "tidak_minat" | "deal";
+
+export const STATUSES: { value: Status; label: string }[] = [
+  { value: "belum_dichat", label: "Belum dichat" },
+  { value: "sudah_dichat", label: "Sudah dichat" },
+  { value: "membalas", label: "Membalas" },
+  { value: "minat", label: "Minat" },
+  { value: "tidak_minat", label: "Tidak minat" },
+  { value: "deal", label: "Deal" },
+];
+
+export const statusLabel = (s: string) => STATUSES.find((x) => x.value === s)?.label ?? s;
+
+export interface Settings {
+  baseUrl: string;
+  username: string;
+}
+
+export interface Account {
+  server: string;
+  session: string;
+  status: string;
+  phone: string;
+  push_name: string;
+  error: string;
+}
+
+export interface Lead {
+  id: number;
+  phone: string;
+  name: string;
+  category: string;
+  address: string;
+  source: string;
+  status: Status;
+  notes: string;
+  next_followup: string;
+  last_inbound_at: number;
+  last_outbound_at: number;
+}
+
+export interface Message {
+  server: string;
+  session: string;
+  chat_id: string;
+  from_me: boolean;
+  body: string;
+  ts: number;
+}
+
+export interface LeadDetail {
+  lead: Lead;
+  messages: Message[];
+}
+
+export interface LeadPatch {
+  status?: Status;
+  next_followup?: string;
+  note?: string;
+  name?: string;
+}
+
+export interface ImportResult {
+  inserted: number;
+  duplicates: number;
+  invalid: string[];
+  fileName: string;
+}
+
+export interface QR {
+  mimetype: string;
+  data: string;
+}
+
+export interface Api {
+  GetSettings(): Promise<Settings>;
+  Login(baseUrl: string, username: string, password: string): Promise<{ expiresAt: string }>;
+  Logout(): Promise<void>;
+  Accounts(): Promise<Account[]>;
+  Leads(status: string, q: string): Promise<Lead[]>;
+  Counts(): Promise<Record<string, number>>;
+  Lead(id: number): Promise<LeadDetail>;
+  UpdateLead(id: number, p: LeadPatch): Promise<Lead>;
+  Followups(): Promise<Lead[]>;
+  ImportCSVFile(source: string): Promise<ImportResult | null>;
+  CreateSession(server: string, session: string): Promise<void>;
+  QR(server: string, session: string): Promise<QR>;
+  SessionAction(server: string, session: string, action: string): Promise<void>;
+}
+
+declare global {
+  interface Window {
+    go?: { main?: { App?: Api } };
+  }
+}
+
+export const isMock = !window.go?.main?.App;
+export const api: Api = window.go?.main?.App ?? mockApi;
+
+export const SESSION_EXPIRED = "SESSION_EXPIRED";
+
+/** Wails mengirim error Go sebagai string. */
+export function errorText(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  return "Terjadi kesalahan";
+}

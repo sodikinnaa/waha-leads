@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,9 +24,11 @@ import (
 
 // fakeWAHA meniru endpoint WAHA yang dipakai.
 type fakeWAHA struct {
-	mu    sync.Mutex
-	sent  []map[string]any
-	inbox map[string]bool // chatId yang pernah membalas
+	mu      sync.Mutex
+	sent    []map[string]any
+	created []map[string]any
+	actions []string
+	inbox   map[string]bool // chatId yang pernah membalas
 }
 
 func (f *fakeWAHA) handler(t *testing.T) http.Handler {
@@ -68,6 +71,23 @@ func (f *fakeWAHA) handler(t *testing.T) http.Handler {
 		f.sent = append(f.sent, body)
 		f.mu.Unlock()
 		json.NewEncoder(w).Encode(map[string]any{"id": "sent-1", "fromMe": true})
+	})
+	mux.HandleFunc("POST /api/sessions", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		f.created = append(f.created, body)
+		f.mu.Unlock()
+		json.NewEncoder(w).Encode(map[string]any{"name": body["name"], "status": "STARTING"})
+	})
+	mux.HandleFunc("GET /api/{session}/auth/qr", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"mimetype": "image/png", "data": "iVBORw0KGgo="})
+	})
+	mux.HandleFunc("POST /api/sessions/{name}/{action}", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.actions = append(f.actions, r.PathValue("name")+"/"+r.PathValue("action"))
+		f.mu.Unlock()
+		w.WriteHeader(201)
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("endpoint WAHA tak terduga: %s %s", r.Method, r.URL.Path)
@@ -351,3 +371,105 @@ func TestToolCount(t *testing.T) {
 		t.Fatalf("jumlah tools harian=%d admin=%d, harusnya 10 dan 14", d, a)
 	}
 }
+
+func TestAdminAPI(t *testing.T) {
+	e := setup(t)
+	e.app.Cfg.PublicURL = "https://leads.example.com"
+
+	login, _ := json.Marshal(map[string]string{"username": "admin", "password": "rahasia-admin-123"})
+	resp, err := http.Post(e.srv.URL+"/api/admin/login", "application/json", bytes.NewReader(login))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lo struct{ Token string }
+	json.NewDecoder(resp.Body).Decode(&lo)
+	resp.Body.Close()
+
+	call := func(method, path string, body any, out any) int {
+		t.Helper()
+		var rdr io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		}
+		req, _ := http.NewRequest(method, e.srv.URL+path, rdr)
+		req.Header.Set("Authorization", "Bearer "+lo.Token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if out != nil {
+			json.NewDecoder(resp.Body).Decode(out)
+		}
+		return resp.StatusCode
+	}
+
+	// Token MCP harian tidak boleh dipakai untuk API admin.
+	req, _ := http.NewRequest("GET", e.srv.URL+"/api/leads", nil)
+	req.Header.Set("Authorization", "Bearer token-harian")
+	if r, _ := http.DefaultClient.Do(req); r.StatusCode != 401 {
+		t.Fatalf("token MCP tidak boleh membuka API admin: %d", r.StatusCode)
+	}
+
+	var imp struct{ Inserted int }
+	if code := call("POST", "/api/leads/import", map[string]string{"csv": "nama,nomor\nBimbel A,08222222222\nKursus B,08333333333\n"}, &imp); code != 200 || imp.Inserted != 2 {
+		t.Fatalf("impor: %d %+v", code, imp)
+	}
+	var list []store.Lead
+	call("GET", "/api/leads?q=Bimbel", nil, &list)
+	if len(list) != 1 {
+		t.Fatalf("cari leads: %+v", list)
+	}
+	id := list[0].ID
+	today := time.Now().In(mcptools.Jakarta).Format("2006-01-02")
+	var upd store.Lead
+	if code := call("PATCH", "/api/leads/"+itoa(id), map[string]any{"status": "minat", "next_followup": today, "note": "minta demo"}, &upd); code != 200 || upd.Status != "minat" || !strings.Contains(upd.Notes, "minta demo") {
+		t.Fatalf("update: %d %+v", code, upd)
+	}
+	if code := call("PATCH", "/api/leads/"+itoa(id), map[string]any{"status": "ngasal"}, nil); code != 400 {
+		t.Fatalf("status ngasal harus 400, dapat %d", code)
+	}
+	if code := call("GET", "/api/leads/99999", nil, nil); code != 404 {
+		t.Fatalf("leads tidak ada harus 404, dapat %d", code)
+	}
+	var counts map[string]int
+	call("GET", "/api/leads/counts", nil, &counts)
+	if counts["minat"] != 1 || counts["belum_dichat"] != 1 || counts["deal"] != 0 {
+		t.Fatalf("hitungan status: %v", counts)
+	}
+	var fu struct{ Leads []store.Lead }
+	call("GET", "/api/followups", nil, &fu)
+	if len(fu.Leads) != 1 || fu.Leads[0].ID != id {
+		t.Fatalf("follow up: %+v", fu)
+	}
+
+	if code := call("POST", "/api/sessions", map[string]string{"server": "vps1", "session": "Nomor 2!"}, nil); code != 400 {
+		t.Fatalf("nama sesi aneh harus 400, dapat %d", code)
+	}
+	if code := call("POST", "/api/sessions", map[string]string{"server": "vps1", "session": "nomor2"}, nil); code != 200 {
+		t.Fatalf("buat sesi: %d", code)
+	}
+	cfgJSON, _ := json.Marshal(e.waha.created[0])
+	if !strings.Contains(string(cfgJSON), "leads.example.com/webhook/waha/vps1?secret=rahasia-webhook") {
+		t.Fatalf("webhook tidak terpasang: %s", cfgJSON)
+	}
+	var qr struct{ Mimetype, Data string }
+	if code := call("GET", "/api/sessions/vps1/nomor2/qr", nil, &qr); code != 200 || qr.Mimetype != "image/png" {
+		t.Fatalf("qr: %d %+v", code, qr)
+	}
+	if code := call("POST", "/api/sessions/vps1/nomor2/restart", nil, nil); code != 204 || e.waha.actions[0] != "nomor2/restart" {
+		t.Fatalf("restart: %d %v", code, e.waha.actions)
+	}
+	if code := call("POST", "/api/sessions/vps1/nomor2/hapus", nil, nil); code != 400 {
+		t.Fatalf("aksi tak dikenal harus 400, dapat %d", code)
+	}
+	if code := call("POST", "/api/admin/logout", nil, nil); code != 204 {
+		t.Fatalf("logout: %d", code)
+	}
+	if code := call("GET", "/api/leads", nil, nil); code != 401 {
+		t.Fatalf("setelah logout harus 401, dapat %d", code)
+	}
+}
+
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }

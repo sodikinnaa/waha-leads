@@ -235,6 +235,28 @@ func (s *Store) ListLeads(ctx context.Context, status, q string, limit int) ([]L
 		` ORDER BY updated_at DESC LIMIT ?`, args...)
 }
 
+// CountByStatus: jumlah leads per status (semua status selalu ada, minimal 0).
+func (s *Store) CountByStatus(ctx context.Context) (map[string]int, error) {
+	out := map[string]int{}
+	for _, st := range Statuses {
+		out[st] = 0
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT status, COUNT(*) FROM leads GROUP BY status`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var st string
+		var n int
+		if err := rows.Scan(&st, &n); err != nil {
+			return nil, err
+		}
+		out[st] = n
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) queryLeads(ctx context.Context, q string, args ...any) ([]Lead, error) {
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {

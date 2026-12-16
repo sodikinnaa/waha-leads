@@ -4,9 +4,11 @@ package httpapi
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 
 	"github.com/sodikinnaa/waha-leads/internal/app"
 	"github.com/sodikinnaa/waha-leads/internal/mcptools"
+	"github.com/sodikinnaa/waha-leads/internal/store"
 	"github.com/sodikinnaa/waha-leads/internal/waha"
 )
 
@@ -104,6 +107,143 @@ func Handler(a *app.App) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, list)
 	}))
+	mux.Handle("GET /api/leads/counts", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		c, err := a.Store.CountByStatus(r.Context())
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, c)
+	}))
+	mux.Handle("GET /api/leads/{id}", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "id tidak valid"})
+			return
+		}
+		l, err := a.Store.GetLead(r.Context(), id)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		msgs, err := a.Store.LeadMessages(r.Context(), id, 100)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"lead": l, "messages": msgs})
+	}))
+	mux.Handle("PATCH /api/leads/{id}", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "id tidak valid"})
+			return
+		}
+		var in struct {
+			Status       *string `json:"status"`
+			NextFollowup *string `json:"next_followup"`
+			Note         *string `json:"note"`
+			Name         *string `json:"name"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body tidak valid"})
+			return
+		}
+		l, err := a.Store.UpdateLead(r.Context(), id, store.LeadUpdate{
+			Status: in.Status, NextFollowup: in.NextFollowup, AppendNote: in.Note, Name: in.Name,
+		})
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, l)
+	}))
+	mux.Handle("POST /api/leads/import", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			CSV    string `json:"csv"`
+			Source string `json:"source"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 10<<20)).Decode(&in); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body tidak valid"})
+			return
+		}
+		leads, invalid, err := mcptools.ParseLeadsCSV(in.CSV, in.Source)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		res, err := a.Store.ImportLeads(r.Context(), leads)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"inserted": res.Inserted, "duplicates": res.Duplicates, "invalid": invalid})
+	}))
+	mux.Handle("GET /api/followups", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		until := r.URL.Query().Get("until")
+		if until == "" {
+			until = time.Now().In(mcptools.Jakarta).Format("2006-01-02")
+		}
+		list, err := a.Store.ListFollowups(r.Context(), until, 500)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"until": until, "leads": list})
+	}))
+
+	// Sesi WAHA
+	mux.Handle("POST /api/sessions", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Server, Session string }
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil || in.Session == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "isi server dan session"})
+			return
+		}
+		if !validSessionName(in.Session) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "nama sesi hanya huruf kecil, angka, - dan _"})
+			return
+		}
+		srv, c, err := a.Client(in.Server)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if _, err := c.CreateSession(r.Context(), in.Session, a.WebhookURL(srv)); err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"server": srv, "session": in.Session, "webhook": a.WebhookURL(srv) != ""})
+	}))
+	mux.Handle("GET /api/sessions/{server}/{session}/qr", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		_, c, err := a.Client(r.PathValue("server"))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		qr, err := c.QR(r.Context(), r.PathValue("session"))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, qr)
+	}))
+	mux.Handle("POST /api/sessions/{server}/{session}/{action}", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		_, c, err := a.Client(r.PathValue("server"))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		action := r.PathValue("action")
+		if action != "restart" && action != "stop" && action != "logout" && action != "start" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "aksi tidak dikenal"})
+			return
+		}
+		if err := c.SessionAction(r.Context(), r.PathValue("session"), action); err != nil {
+			writeErr(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	return mux
@@ -130,6 +270,31 @@ func bearer(r *http.Request) string {
 
 func eq(a, b string) bool {
 	return a != "" && b != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
+// writeErr memetakan error ke status HTTP yang masuk akal.
+func writeErr(w http.ResponseWriter, err error) {
+	var apiErr *waha.APIError
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "tidak ditemukan"})
+	case errors.As(err, &apiErr):
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	}
+}
+
+func validSessionName(s string) bool {
+	if len(s) == 0 || len(s) > 40 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

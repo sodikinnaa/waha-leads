@@ -58,7 +58,12 @@ dengan event `message.any`.
 - `POST /api/admin/login` `{"username","password"}` → `{"token","expires_at"}`
 - `POST /api/admin/logout`
 - `GET /api/accounts`
-- `GET /api/leads?status=&q=`
+- `GET /api/leads?status=&q=`, `GET /api/leads/counts`, `GET /api/leads/{id}`
+- `PATCH /api/leads/{id}` `{"status","next_followup","note","name"}`
+- `POST /api/leads/import` `{"csv","source"}`
+- `GET /api/followups?until=YYYY-MM-DD`
+- `POST /api/sessions` `{"server","session"}`, `GET /api/sessions/{server}/{session}/qr`
+- `POST /api/sessions/{server}/{session}/{start|restart|stop|logout}`
 
 Semua kecuali login memakai header `Authorization: Bearer <token>`.
 
@@ -82,7 +87,6 @@ go test ./...
 
 Tes memakai WAHA palsu dan menguji: token harian tidak bisa membuka admin, login admin, alur kirim dua langkah, jeda kontak dingin, find_unreplied, impor CSV, webhook, dan follow up.
 
-## Belum dikerjakan
+## Aplikasi desktop
 
-- Aplikasi desktop admin (Wails + shadcn admin).
-- Endpoint API admin untuk sesi dan update leads.
+Ada di folder `desktop/`, lihat [desktop/README.md](desktop/README.md).

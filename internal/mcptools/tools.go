@@ -23,7 +23,8 @@ import (
 	"github.com/sodikinnaa/waha-leads/internal/store"
 )
 
-var jakarta = func() *time.Location {
+// Jakarta adalah zona waktu WIB untuk tanggal follow up.
+var Jakarta = func() *time.Location {
 	if l, err := time.LoadLocation("Asia/Jakarta"); err == nil {
 		return l
 	}
@@ -101,7 +102,7 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 			r := row{ChatID: ch.ID, Name: ch.Name}
 			if m := ch.LastMessage; m != nil {
 				r.LastMessage = m.Body
-				r.At = time.Unix(m.Timestamp, 0).In(jakarta).Format("2006-01-02 15:04")
+				r.At = time.Unix(m.Timestamp, 0).In(Jakarta).Format("2006-01-02 15:04")
 				r.LastFrom = "kontak"
 				if m.FromMe {
 					r.LastFrom = "saya"
@@ -143,7 +144,7 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 			if m.HasMedia && body == "" {
 				body = "[media]"
 			}
-			fmt.Fprintf(&b, "[%s] %s: %s\n", time.Unix(m.Timestamp, 0).In(jakarta).Format("2006-01-02 15:04"), who, body)
+			fmt.Fprintf(&b, "[%s] %s: %s\n", time.Unix(m.Timestamp, 0).In(Jakarta).Format("2006-01-02 15:04"), who, body)
 		}
 		if b.Len() == 0 {
 			return mcp.NewToolResultText("Belum ada pesan di chat " + chatID), nil
@@ -300,7 +301,7 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		until := req.GetString("until", "")
 		if until == "" {
-			until = time.Now().In(jakarta).Format("2006-01-02")
+			until = time.Now().In(Jakarta).Format("2006-01-02")
 		}
 		list, err := a.Store.ListFollowups(ctx, until, clamp(req.GetInt("limit", 50), 1, 500))
 		if err != nil {

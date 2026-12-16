@@ -1,0 +1,306 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+// ErrSessionExpired dikirim ke frontend supaya kembali ke halaman login.
+const ErrSessionExpired = "SESSION_EXPIRED"
+
+// App menjembatani tampilan (React) dan API admin backend.
+// Semua request lewat Go, jadi tidak ada urusan CORS dan token tidak
+// tersimpan di JavaScript.
+type App struct {
+	ctx  context.Context
+	http *http.Client
+
+	mu      sync.Mutex
+	baseURL string
+	token   string
+}
+
+func NewApp() *App {
+	return &App{http: &http.Client{Timeout: 30 * time.Second}}
+}
+
+func (a *App) startup(ctx context.Context) { a.ctx = ctx }
+
+// ---- Pengaturan (alamat server dan username terakhir) ----
+
+type Settings struct {
+	BaseURL  string `json:"baseUrl"`
+	Username string `json:"username"`
+}
+
+func settingsPath() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "waha-leads", "desktop.json"), nil
+}
+
+func (a *App) GetSettings() Settings {
+	var s Settings
+	if p, err := settingsPath(); err == nil {
+		if b, err := os.ReadFile(p); err == nil {
+			_ = json.Unmarshal(b, &s)
+		}
+	}
+	return s
+}
+
+func saveSettings(s Settings) {
+	p, err := settingsPath()
+	if err != nil {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(p), 0o700)
+	b, _ := json.MarshalIndent(s, "", "  ")
+	_ = os.WriteFile(p, b, 0o600)
+}
+
+// ---- Login ----
+
+type LoginResult struct {
+	ExpiresAt string `json:"expiresAt"`
+}
+
+func (a *App) Login(baseURL, username, password string) (*LoginResult, error) {
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return nil, errors.New("alamat server harus lengkap, misalnya https://leads.siapdigital.id")
+	}
+	if u.Scheme == "http" && !isLocal(u.Hostname()) {
+		return nil, errors.New("pakai https supaya password tidak terkirim tanpa enkripsi")
+	}
+	var out struct {
+		Token     string `json:"token"`
+		ExpiresAt string `json:"expires_at"`
+	}
+	if err := a.request(baseURL, "", http.MethodPost, "/api/admin/login",
+		map[string]string{"username": username, "password": password}, &out); err != nil {
+		if err.Error() == ErrSessionExpired {
+			return nil, errors.New("username atau password salah")
+		}
+		return nil, err
+	}
+	a.mu.Lock()
+	a.baseURL, a.token = baseURL, out.Token
+	a.mu.Unlock()
+	saveSettings(Settings{BaseURL: baseURL, Username: username})
+	return &LoginResult{ExpiresAt: out.ExpiresAt}, nil
+}
+
+func (a *App) Logout() {
+	_ = a.call(http.MethodPost, "/api/admin/logout", nil, nil)
+	a.mu.Lock()
+	a.token = ""
+	a.mu.Unlock()
+}
+
+func isLocal(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+// ---- Data ----
+
+type Account struct {
+	Server   string `json:"server"`
+	Session  string `json:"session"`
+	Status   string `json:"status"`
+	Phone    string `json:"phone"`
+	PushName string `json:"push_name"`
+	Error    string `json:"error"`
+}
+
+type Lead struct {
+	ID             int64  `json:"id"`
+	Phone          string `json:"phone"`
+	Name           string `json:"name"`
+	Category       string `json:"category"`
+	Address        string `json:"address"`
+	Source         string `json:"source"`
+	Status         string `json:"status"`
+	Notes          string `json:"notes"`
+	NextFollowup   string `json:"next_followup"`
+	LastInboundAt  int64  `json:"last_inbound_at"`
+	LastOutboundAt int64  `json:"last_outbound_at"`
+}
+
+type Message struct {
+	Server  string `json:"server"`
+	Session string `json:"session"`
+	ChatID  string `json:"chat_id"`
+	FromMe  bool   `json:"from_me"`
+	Body    string `json:"body"`
+	TS      int64  `json:"ts"`
+}
+
+type LeadDetail struct {
+	Lead     Lead      `json:"lead"`
+	Messages []Message `json:"messages"`
+}
+
+type LeadPatch struct {
+	Status       *string `json:"status,omitempty"`
+	NextFollowup *string `json:"next_followup,omitempty"`
+	Note         *string `json:"note,omitempty"`
+	Name         *string `json:"name,omitempty"`
+}
+
+type ImportResult struct {
+	Inserted   int      `json:"inserted"`
+	Duplicates int      `json:"duplicates"`
+	Invalid    []string `json:"invalid"`
+	FileName   string   `json:"fileName"`
+}
+
+type QR struct {
+	Mimetype string `json:"mimetype"`
+	Data     string `json:"data"`
+}
+
+func (a *App) Accounts() ([]Account, error) {
+	var out []Account
+	return out, a.call(http.MethodGet, "/api/accounts", nil, &out)
+}
+
+func (a *App) Leads(status, q string) ([]Lead, error) {
+	v := url.Values{}
+	if status != "" {
+		v.Set("status", status)
+	}
+	if q != "" {
+		v.Set("q", q)
+	}
+	var out []Lead
+	return out, a.call(http.MethodGet, "/api/leads?"+v.Encode(), nil, &out)
+}
+
+func (a *App) Counts() (map[string]int, error) {
+	out := map[string]int{}
+	return out, a.call(http.MethodGet, "/api/leads/counts", nil, &out)
+}
+
+func (a *App) Lead(id int64) (*LeadDetail, error) {
+	var out LeadDetail
+	return &out, a.call(http.MethodGet, fmt.Sprintf("/api/leads/%d", id), nil, &out)
+}
+
+func (a *App) UpdateLead(id int64, p LeadPatch) (*Lead, error) {
+	var out Lead
+	return &out, a.call(http.MethodPatch, fmt.Sprintf("/api/leads/%d", id), p, &out)
+}
+
+func (a *App) Followups() ([]Lead, error) {
+	var out struct {
+		Leads []Lead `json:"leads"`
+	}
+	return out.Leads, a.call(http.MethodGet, "/api/followups", nil, &out)
+}
+
+// ImportCSVFile membuka dialog pilih file, lalu mengimpor isinya.
+// Hasil nil berarti pengguna membatalkan.
+func (a *App) ImportCSVFile(source string) (*ImportResult, error) {
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title:   "Pilih file CSV leads",
+		Filters: []runtime.FileFilter{{DisplayName: "CSV (*.csv)", Pattern: "*.csv"}},
+	})
+	if err != nil || path == "" {
+		return nil, err
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var out ImportResult
+	if err := a.call(http.MethodPost, "/api/leads/import", map[string]string{"csv": string(b), "source": source}, &out); err != nil {
+		return nil, err
+	}
+	out.FileName = filepath.Base(path)
+	return &out, nil
+}
+
+func (a *App) CreateSession(server, session string) error {
+	return a.call(http.MethodPost, "/api/sessions", map[string]string{"server": server, "session": session}, nil)
+}
+
+func (a *App) QR(server, session string) (*QR, error) {
+	var out QR
+	return &out, a.call(http.MethodGet, "/api/sessions/"+url.PathEscape(server)+"/"+url.PathEscape(session)+"/qr", nil, &out)
+}
+
+func (a *App) SessionAction(server, session, action string) error {
+	return a.call(http.MethodPost, "/api/sessions/"+url.PathEscape(server)+"/"+url.PathEscape(session)+"/"+url.PathEscape(action), nil, nil)
+}
+
+// ---- HTTP ----
+
+func (a *App) call(method, path string, body, out any) error {
+	a.mu.Lock()
+	base, tok := a.baseURL, a.token
+	a.mu.Unlock()
+	if tok == "" {
+		return errors.New(ErrSessionExpired)
+	}
+	return a.request(base, tok, method, path, body, out)
+}
+
+func (a *App) request(base, tok, method, path string, body, out any) error {
+	var rdr io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rdr = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, base+path, rdr)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	resp, err := a.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("server tidak bisa dihubungi: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
+	if resp.StatusCode == http.StatusUnauthorized {
+		return errors.New(ErrSessionExpired)
+	}
+	if resp.StatusCode >= 300 {
+		var e struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(raw, &e) == nil && e.Error != "" {
+			return errors.New(e.Error)
+		}
+		return fmt.Errorf("server membalas %d", resp.StatusCode)
+	}
+	if out != nil && len(raw) > 0 {
+		return json.Unmarshal(raw, out)
+	}
+	return nil
+}
