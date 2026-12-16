@@ -1,0 +1,523 @@
+// Package mcptools mendaftarkan tools MCP.
+//
+// Ada dua server MCP:
+//   - harian (/mcp): chat dan leads, 10 tools.
+//   - admin (/mcp/admin): 10 tools harian + 4 tools kelola sesi.
+package mcptools
+
+import (
+	"context"
+	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/server"
+
+	"github.com/sodikinnaa/waha-leads/internal/app"
+	"github.com/sodikinnaa/waha-leads/internal/phone"
+	"github.com/sodikinnaa/waha-leads/internal/store"
+)
+
+var jakarta = func() *time.Location {
+	if l, err := time.LoadLocation("Asia/Jakarta"); err == nil {
+		return l
+	}
+	return time.FixedZone("WIB", 7*3600)
+}()
+
+func jsonResult(v any) (*mcp.CallToolResult, error) {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return mcp.NewToolResultText(string(b)), nil
+}
+
+func errResult(err error) (*mcp.CallToolResult, error) {
+	return mcp.NewToolResultError(err.Error()), nil
+}
+
+var (
+	optServer  = mcp.WithString("server", mcp.Description("Nama server WAHA dari config. Boleh kosong kalau hanya ada satu server."))
+	optSession = func(desc string) mcp.ToolOption {
+		return mcp.WithString("session", mcp.Required(), mcp.Description(desc))
+	}
+)
+
+// NewServer membuat server MCP. admin=true menambahkan tools kelola sesi.
+func NewServer(a *app.App, admin bool) *server.MCPServer {
+	name := "waha-leads"
+	instr := "Akses WhatsApp (lewat WAHA) dan database leads milik Siap Digital. " +
+		"Membaca boleh langsung. Untuk kirim pesan: panggil send_message tanpa confirm_code, tunjukkan pratinjaunya ke pemilik, " +
+		"dan panggil lagi dengan confirm_code hanya setelah pemilik setuju."
+	if admin {
+		name = "waha-leads-admin"
+		instr += " Tools admin (create_session, get_qr, restart_session, stop_session) mengubah nomor yang tersambung; " +
+			"stop_session selalu minta persetujuan pemilik dulu."
+	}
+	s := server.NewMCPServer(name, "0.1.0", server.WithToolCapabilities(false), server.WithInstructions(instr))
+	registerDaily(s, a)
+	if admin {
+		registerAdmin(s, a)
+	}
+	return s
+}
+
+func registerDaily(s *server.MCPServer, a *app.App) {
+	// 1. list_accounts
+	s.AddTool(mcp.NewTool("list_accounts",
+		mcp.WithDescription("Daftar semua server WAHA dan nomor WhatsApp (sesi) beserta statusnya: WORKING = aktif, SCAN_QR_CODE = perlu scan QR, STOPPED/FAILED = mati."),
+		mcp.WithReadOnlyHintAnnotation(true),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return jsonResult(a.Accounts(ctx))
+	})
+
+	// 2. list_chats
+	s.AddTool(mcp.NewTool("list_chats",
+		mcp.WithDescription("Chat terbaru di satu nomor: nama kontak, pesan terakhir, waktu, dan siapa pengirim terakhir."),
+		optServer, optSession("Nama sesi (nomor pengirim) dari list_accounts."),
+		mcp.WithNumber("limit", mcp.Description("Jumlah chat, default 20, maksimal 100.")),
+		mcp.WithReadOnlyHintAnnotation(true),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		srv, c, err := a.Client(req.GetString("server", ""))
+		if err != nil {
+			return errResult(err)
+		}
+		session := req.GetString("session", "")
+		chats, err := c.ChatsOverview(ctx, session, clamp(req.GetInt("limit", 20), 1, 100))
+		if err != nil {
+			return errResult(err)
+		}
+		type row struct {
+			ChatID, Name, LastMessage, At, LastFrom string
+		}
+		out := make([]row, 0, len(chats))
+		for _, ch := range chats {
+			r := row{ChatID: ch.ID, Name: ch.Name}
+			if m := ch.LastMessage; m != nil {
+				r.LastMessage = m.Body
+				r.At = time.Unix(m.Timestamp, 0).In(jakarta).Format("2006-01-02 15:04")
+				r.LastFrom = "kontak"
+				if m.FromMe {
+					r.LastFrom = "saya"
+				}
+			}
+			out = append(out, r)
+		}
+		return jsonResult(map[string]any{"server": srv, "session": session, "chats": out})
+	})
+
+	// 3. read_chat
+	s.AddTool(mcp.NewTool("read_chat",
+		mcp.WithDescription("Isi percakapan dengan satu kontak, urut dari lama ke baru."),
+		optServer, optSession("Nama sesi (nomor pengirim)."),
+		mcp.WithString("chat", mcp.Required(), mcp.Description("Nomor kontak (08..., 62...) atau chatId dari list_chats.")),
+		mcp.WithNumber("limit", mcp.Description("Jumlah pesan terakhir, default 30, maksimal 200.")),
+		mcp.WithReadOnlyHintAnnotation(true),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		_, c, err := a.Client(req.GetString("server", ""))
+		if err != nil {
+			return errResult(err)
+		}
+		chatID, err := phone.ChatID(req.GetString("chat", ""))
+		if err != nil {
+			return errResult(err)
+		}
+		msgs, err := c.Messages(ctx, req.GetString("session", ""), chatID, clamp(req.GetInt("limit", 30), 1, 200))
+		if err != nil {
+			return errResult(err)
+		}
+		var b strings.Builder
+		for i := len(msgs) - 1; i >= 0; i-- { // WAHA: terbaru dulu
+			m := msgs[i]
+			who := "Kontak"
+			if m.FromMe {
+				who = "Saya"
+			}
+			body := m.Body
+			if m.HasMedia && body == "" {
+				body = "[media]"
+			}
+			fmt.Fprintf(&b, "[%s] %s: %s\n", time.Unix(m.Timestamp, 0).In(jakarta).Format("2006-01-02 15:04"), who, body)
+		}
+		if b.Len() == 0 {
+			return mcp.NewToolResultText("Belum ada pesan di chat " + chatID), nil
+		}
+		return mcp.NewToolResultText("Chat " + chatID + ":\n" + b.String()), nil
+	})
+
+	// 4. find_unreplied
+	s.AddTool(mcp.NewTool("find_unreplied",
+		mcp.WithDescription("Chat pribadi yang pesan terakhirnya dari kontak dan belum dibalas lebih dari sekian jam. Kosongkan server/session untuk memeriksa semua nomor aktif."),
+		mcp.WithString("server", mcp.Description("Opsional: batasi ke satu server.")),
+		mcp.WithString("session", mcp.Description("Opsional: batasi ke satu sesi.")),
+		mcp.WithNumber("hours", mcp.Description("Minimal jam belum dibalas. Default dari config (24).")),
+		mcp.WithNumber("chats_per_session", mcp.Description("Jumlah chat terbaru yang diperiksa per nomor, default 50.")),
+		mcp.WithReadOnlyHintAnnotation(true),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		after := a.Cfg.UnrepliedAfter.Duration
+		if h := req.GetFloat("hours", 0); h > 0 {
+			after = time.Duration(h * float64(time.Hour))
+		}
+		res, warns, err := a.FindUnreplied(ctx, req.GetString("server", ""), req.GetString("session", ""),
+			after, clamp(req.GetInt("chats_per_session", 50), 1, 200))
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonResult(map[string]any{"unreplied": res, "warnings": warns})
+	})
+
+	// 5. check_number
+	s.AddTool(mcp.NewTool("check_number",
+		mcp.WithDescription("Cek apakah sebuah nomor terdaftar di WhatsApp."),
+		optServer, optSession("Sesi yang dipakai untuk mengecek."),
+		mcp.WithString("number", mcp.Required(), mcp.Description("Nomor, misalnya 0812xxxx atau 62812xxxx.")),
+		mcp.WithReadOnlyHintAnnotation(true),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		_, c, err := a.Client(req.GetString("server", ""))
+		if err != nil {
+			return errResult(err)
+		}
+		n, err := phone.Normalize(req.GetString("number", ""))
+		if err != nil {
+			return errResult(err)
+		}
+		res, err := c.CheckExists(ctx, req.GetString("session", ""), n)
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonResult(map[string]any{"number": n, "exists": res.NumberExists, "chat_id": res.ChatID})
+	})
+
+	// 6. send_message
+	s.AddTool(mcp.NewTool("send_message",
+		mcp.WithDescription("Kirim pesan teks WhatsApp, dua langkah. Langkah 1: panggil dengan session, to, text TANPA confirm_code; "+
+			"pesan belum terkirim, hasilnya pratinjau dan confirm_code. Tunjukkan pratinjau ke pemilik. "+
+			"Langkah 2: setelah pemilik setuju, panggil lagi dengan confirm_code saja. "+
+			"Ke kontak yang belum pernah membalas ada jeda minimal per nomor (default 1 jam)."),
+		mcp.WithString("server", mcp.Description("Nama server; boleh kosong kalau hanya satu.")),
+		mcp.WithString("session", mcp.Description("Langkah 1: nama sesi pengirim.")),
+		mcp.WithString("to", mcp.Description("Langkah 1: nomor tujuan atau chatId.")),
+		mcp.WithString("text", mcp.Description("Langkah 1: isi pesan.")),
+		mcp.WithString("confirm_code", mcp.Description("Langkah 2: kode dari langkah 1, hanya setelah pemilik setuju.")),
+		mcp.WithDestructiveHintAnnotation(false),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if code := strings.TrimSpace(req.GetString("confirm_code", "")); code != "" {
+			msg, p, err := a.ConfirmSend(ctx, code)
+			if err != nil && msg == nil {
+				return errResult(err)
+			}
+			out := map[string]any{"sent": true, "server": p.Server, "session": p.Session, "to": p.ChatID, "message_id": msg.ID}
+			if err != nil {
+				out["warning"] = err.Error()
+			}
+			return jsonResult(out)
+		}
+		prev, err := a.PrepareSend(ctx, req.GetString("server", ""), req.GetString("session", ""),
+			req.GetString("to", ""), req.GetString("text", ""))
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonResult(map[string]any{"sent": false, "preview": prev})
+	})
+
+	// 7. import_leads
+	s.AddTool(mcp.NewTool("import_leads",
+		mcp.WithDescription("Masukkan daftar leads dari teks CSV dengan baris judul. Kolom dikenali: nama, nomor, kategori, alamat, sumber "+
+			"(juga name/phone/category/address/source). Nomor yang sudah ada dilewati."),
+		mcp.WithString("csv", mcp.Required(), mcp.Description("Isi CSV, baris pertama judul kolom.")),
+		mcp.WithString("source", mcp.Description("Sumber default kalau kolom sumber kosong, misalnya google_maps.")),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		leads, invalid, err := ParseLeadsCSV(req.GetString("csv", ""), req.GetString("source", ""))
+		if err != nil {
+			return errResult(err)
+		}
+		res, err := a.Store.ImportLeads(ctx, leads)
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonResult(map[string]any{"inserted": res.Inserted, "duplicates": res.Duplicates, "invalid": invalid})
+	})
+
+	// 8. get_lead
+	s.AddTool(mcp.NewTool("get_lead",
+		mcp.WithDescription("Detail satu leads (status, catatan, jadwal follow up) dan riwayat chat yang tercatat dari webhook. Cari dengan id, nomor, atau nama."),
+		mcp.WithNumber("id", mcp.Description("ID leads.")),
+		mcp.WithString("phone", mcp.Description("Nomor leads.")),
+		mcp.WithString("search", mcp.Description("Potongan nama atau nomor; kalau cocok lebih dari satu, hasilnya daftar.")),
+		mcp.WithNumber("messages", mcp.Description("Jumlah pesan terakhir, default 20.")),
+		mcp.WithReadOnlyHintAnnotation(true),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		var (
+			l   *store.Lead
+			err error
+		)
+		switch {
+		case req.GetInt("id", 0) > 0:
+			l, err = a.Store.GetLead(ctx, int64(req.GetInt("id", 0)))
+		case req.GetString("phone", "") != "":
+			n, perr := phone.Normalize(req.GetString("phone", ""))
+			if perr != nil {
+				return errResult(perr)
+			}
+			l, err = a.Store.GetLeadByPhone(ctx, n)
+		case req.GetString("search", "") != "":
+			list, err := a.Store.ListLeads(ctx, "", req.GetString("search", ""), 20)
+			if err != nil {
+				return errResult(err)
+			}
+			if len(list) != 1 {
+				return jsonResult(map[string]any{"matches": list})
+			}
+			l = &list[0]
+		default:
+			return errResult(errors.New("isi id, phone, atau search"))
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			return errResult(errors.New("leads tidak ditemukan"))
+		}
+		if err != nil {
+			return errResult(err)
+		}
+		msgs, err := a.Store.LeadMessages(ctx, l.ID, clamp(req.GetInt("messages", 20), 0, 200))
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonResult(map[string]any{"lead": l, "messages": msgs})
+	})
+
+	// 9. list_followups
+	s.AddTool(mcp.NewTool("list_followups",
+		mcp.WithDescription("Leads yang jadwal follow up-nya hari ini atau sudah lewat (tanggal WIB), kecuali yang deal atau tidak minat."),
+		mcp.WithString("until", mcp.Description("Batas tanggal YYYY-MM-DD, default hari ini.")),
+		mcp.WithNumber("limit", mcp.Description("Default 50.")),
+		mcp.WithReadOnlyHintAnnotation(true),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		until := req.GetString("until", "")
+		if until == "" {
+			until = time.Now().In(jakarta).Format("2006-01-02")
+		}
+		list, err := a.Store.ListFollowups(ctx, until, clamp(req.GetInt("limit", 50), 1, 500))
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonResult(map[string]any{"until": until, "leads": list})
+	})
+
+	// 10. update_lead
+	s.AddTool(mcp.NewTool("update_lead",
+		mcp.WithDescription("Ubah status, catatan, atau tanggal follow up sebuah leads. Status: "+strings.Join(store.Statuses, ", ")+"."),
+		mcp.WithNumber("id", mcp.Required(), mcp.Description("ID leads.")),
+		mcp.WithString("status", mcp.Enum(store.Statuses...)),
+		mcp.WithString("next_followup", mcp.Description("YYYY-MM-DD, atau string kosong untuk menghapus jadwal.")),
+		mcp.WithString("note", mcp.Description("Catatan baru, ditambahkan di bawah catatan lama dengan tanggal.")),
+		mcp.WithString("name", mcp.Description("Ganti nama leads.")),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		args := req.GetArguments()
+		var u store.LeadUpdate
+		if v, ok := args["status"].(string); ok && v != "" {
+			u.Status = &v
+		}
+		if v, ok := args["next_followup"].(string); ok {
+			u.NextFollowup = &v
+		}
+		if v, ok := args["note"].(string); ok && v != "" {
+			u.AppendNote = &v
+		}
+		if v, ok := args["name"].(string); ok && v != "" {
+			u.Name = &v
+		}
+		l, err := a.Store.UpdateLead(ctx, int64(req.GetInt("id", 0)), u)
+		if errors.Is(err, store.ErrNotFound) {
+			return errResult(errors.New("leads tidak ditemukan"))
+		}
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonResult(l)
+	})
+}
+
+func registerAdmin(s *server.MCPServer, a *app.App) {
+	qrResult := func(ctx context.Context, server, session, intro string) (*mcp.CallToolResult, error) {
+		_, c, err := a.Client(server)
+		if err != nil {
+			return errResult(err)
+		}
+		qr, err := c.QR(ctx, session)
+		if err != nil {
+			return mcp.NewToolResultText(intro + "QR belum tersedia (" + err.Error() + "). Coba get_qr beberapa detik lagi."), nil
+		}
+		return mcp.NewToolResultImage(intro+"Scan QR ini dari WhatsApp di HP: Perangkat tertaut > Tautkan perangkat.", qr.Data, qr.Mimetype), nil
+	}
+
+	// 11. create_session
+	s.AddTool(mcp.NewTool("create_session",
+		mcp.WithDescription("Tambah nomor WhatsApp baru: buat sesi di WAHA dengan webhook ke sistem ini, lalu tampilkan QR untuk discan."),
+		optServer,
+		mcp.WithString("session", mcp.Required(), mcp.Description("Nama sesi baru, huruf kecil tanpa spasi, misalnya nomor2.")),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		srv, c, err := a.Client(req.GetString("server", ""))
+		if err != nil {
+			return errResult(err)
+		}
+		name := req.GetString("session", "")
+		wh := a.WebhookURL(srv)
+		if _, err := c.CreateSession(ctx, name, wh); err != nil {
+			return errResult(err)
+		}
+		intro := fmt.Sprintf("Sesi %s/%s dibuat. ", srv, name)
+		if wh == "" {
+			intro += "PERINGATAN: PUBLIC_URL kosong, jadi webhook tidak dipasang dan chat masuk tidak tercatat. "
+		}
+		select {
+		case <-time.After(3 * time.Second):
+		case <-ctx.Done():
+		}
+		return qrResult(ctx, srv, name, intro)
+	})
+
+	// 12. get_qr
+	s.AddTool(mcp.NewTool("get_qr",
+		mcp.WithDescription("Tampilkan QR login untuk sesi yang berstatus SCAN_QR_CODE."),
+		optServer, optSession("Nama sesi."),
+		mcp.WithReadOnlyHintAnnotation(true),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return qrResult(ctx, req.GetString("server", ""), req.GetString("session", ""), "")
+	})
+
+	// 13. restart_session
+	s.AddTool(mcp.NewTool("restart_session",
+		mcp.WithDescription("Restart sesi yang error atau macet. Login WhatsApp tetap tersimpan."),
+		optServer, optSession("Nama sesi."),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		srv, c, err := a.Client(req.GetString("server", ""))
+		if err != nil {
+			return errResult(err)
+		}
+		session := req.GetString("session", "")
+		if err := c.SessionAction(ctx, session, "restart"); err != nil {
+			return errResult(err)
+		}
+		return mcp.NewToolResultText(fmt.Sprintf("Sesi %s/%s di-restart. Cek statusnya dengan list_accounts.", srv, session)), nil
+	})
+
+	// 14. stop_session
+	s.AddTool(mcp.NewTool("stop_session",
+		mcp.WithDescription("Matikan sesi. Dengan logout=true, nomor juga dikeluarkan dari WAHA dan harus scan QR ulang. "+
+			"WAJIB minta persetujuan pemilik dulu, lalu panggil dengan confirm=true."),
+		optServer, optSession("Nama sesi."),
+		mcp.WithBoolean("logout", mcp.Description("true = logout juga (harus scan QR ulang).")),
+		mcp.WithBoolean("confirm", mcp.Required(), mcp.Description("Harus true, setelah pemilik setuju.")),
+		mcp.WithDestructiveHintAnnotation(true),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		srv, c, err := a.Client(req.GetString("server", ""))
+		if err != nil {
+			return errResult(err)
+		}
+		session := req.GetString("session", "")
+		logout := req.GetBool("logout", false)
+		if !req.GetBool("confirm", false) {
+			what := "dimatikan"
+			if logout {
+				what = "dimatikan dan di-logout (harus scan QR ulang)"
+			}
+			return mcp.NewToolResultText(fmt.Sprintf("Belum dijalankan. Sesi %s/%s akan %s. Minta persetujuan pemilik, lalu panggil lagi dengan confirm=true.", srv, session, what)), nil
+		}
+		action := "stop"
+		if logout {
+			action = "logout"
+		}
+		if err := c.SessionAction(ctx, session, action); err != nil {
+			return errResult(err)
+		}
+		return mcp.NewToolResultText(fmt.Sprintf("Sesi %s/%s: %s berhasil.", srv, session, action)), nil
+	})
+}
+
+// ParseLeadsCSV membaca CSV leads. Baris dengan nomor tidak valid dilaporkan, bukan menggagalkan semuanya.
+func ParseLeadsCSV(text, defaultSource string) ([]store.Lead, []string, error) {
+	r := csv.NewReader(strings.NewReader(strings.TrimPrefix(text, "\ufeff")))
+	r.FieldsPerRecord = -1
+	r.TrimLeadingSpace = true
+	header, err := r.Read()
+	if err != nil {
+		return nil, nil, fmt.Errorf("CSV kosong atau rusak: %w", err)
+	}
+	if len(header) == 1 && strings.Contains(header[0], ";") {
+		return nil, nil, errors.New("pemisah kolom harus koma, bukan titik koma")
+	}
+	aliases := map[string][]string{
+		"name":     {"nama", "name", "nama_usaha", "nama usaha", "usaha", "bisnis"},
+		"phone":    {"nomor", "phone", "no_hp", "no hp", "telepon", "telp", "whatsapp", "wa", "hp", "nomor_wa"},
+		"category": {"kategori", "category", "jenis"},
+		"address":  {"alamat", "address", "lokasi"},
+		"source":   {"sumber", "source"},
+	}
+	idx := map[string]int{}
+	for i, h := range header {
+		h = strings.ToLower(strings.TrimSpace(h))
+		for field, names := range aliases {
+			for _, n := range names {
+				if h == n {
+					if _, done := idx[field]; !done {
+						idx[field] = i
+					}
+				}
+			}
+		}
+	}
+	if _, ok := idx["phone"]; !ok {
+		return nil, nil, fmt.Errorf("kolom nomor tidak ditemukan; judul kolom: %s", strings.Join(header, ", "))
+	}
+	get := func(rec []string, field string) string {
+		i, ok := idx[field]
+		if !ok || i >= len(rec) {
+			return ""
+		}
+		return strings.TrimSpace(rec[i])
+	}
+	var (
+		out     []store.Lead
+		invalid []string
+		line    = 1
+	)
+	for {
+		rec, err := r.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		line++
+		if err != nil {
+			invalid = append(invalid, fmt.Sprintf("baris %d: %v", line, err))
+			continue
+		}
+		n, err := phone.Normalize(get(rec, "phone"))
+		if err != nil {
+			invalid = append(invalid, fmt.Sprintf("baris %d: %v", line, err))
+			continue
+		}
+		src := get(rec, "source")
+		if src == "" {
+			src = defaultSource
+		}
+		out = append(out, store.Lead{Phone: n, Name: get(rec, "name"), Category: get(rec, "category"),
+			Address: get(rec, "address"), Source: src})
+	}
+	return out, invalid, nil
+}
+
+func clamp(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}

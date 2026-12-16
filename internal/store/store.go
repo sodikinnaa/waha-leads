@@ -1,0 +1,399 @@
+// Package store menyimpan leads, riwayat pesan, dan sesi login admin di SQLite.
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+// Status leads yang dikenal.
+var Statuses = []string{"belum_dichat", "sudah_dichat", "membalas", "minat", "tidak_minat", "deal"}
+
+func ValidStatus(s string) bool {
+	for _, v := range Statuses {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+var ErrNotFound = errors.New("tidak ditemukan")
+
+type Store struct{ db *sql.DB }
+
+const schema = `
+CREATE TABLE IF NOT EXISTS leads (
+	id               INTEGER PRIMARY KEY AUTOINCREMENT,
+	phone            TEXT NOT NULL UNIQUE,
+	name             TEXT NOT NULL DEFAULT '',
+	category         TEXT NOT NULL DEFAULT '',
+	address          TEXT NOT NULL DEFAULT '',
+	source           TEXT NOT NULL DEFAULT '',
+	status           TEXT NOT NULL DEFAULT 'belum_dichat',
+	notes            TEXT NOT NULL DEFAULT '',
+	next_followup    TEXT NOT NULL DEFAULT '',
+	last_inbound_at  INTEGER NOT NULL DEFAULT 0,
+	last_outbound_at INTEGER NOT NULL DEFAULT 0,
+	created_at       INTEGER NOT NULL,
+	updated_at       INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS leads_followup ON leads(next_followup);
+CREATE INDEX IF NOT EXISTS leads_status ON leads(status);
+
+CREATE TABLE IF NOT EXISTS messages (
+	id       TEXT PRIMARY KEY,
+	lead_id  INTEGER REFERENCES leads(id),
+	server   TEXT NOT NULL,
+	session  TEXT NOT NULL,
+	chat_id  TEXT NOT NULL,
+	from_me  INTEGER NOT NULL,
+	body     TEXT NOT NULL DEFAULT '',
+	ts       INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS messages_lead ON messages(lead_id, ts);
+
+CREATE TABLE IF NOT EXISTS sends (
+	server  TEXT NOT NULL,
+	session TEXT NOT NULL,
+	chat_id TEXT NOT NULL,
+	cold    INTEGER NOT NULL,
+	ts      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sends_cold ON sends(server, session, cold, ts);
+
+CREATE TABLE IF NOT EXISTS admin_sessions (
+	token_hash TEXT PRIMARY KEY,
+	expires_at INTEGER NOT NULL
+);
+`
+
+func Open(path string) (*Store, error) {
+	if dir := filepath.Dir(path); dir != "." {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(schema); err != nil {
+		return nil, fmt.Errorf("migrasi database: %w", err)
+	}
+	return &Store{db: db}, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+// ---- Leads ----
+
+type Lead struct {
+	ID             int64  `json:"id"`
+	Phone          string `json:"phone"`
+	Name           string `json:"name"`
+	Category       string `json:"category,omitempty"`
+	Address        string `json:"address,omitempty"`
+	Source         string `json:"source,omitempty"`
+	Status         string `json:"status"`
+	Notes          string `json:"notes,omitempty"`
+	NextFollowup   string `json:"next_followup,omitempty"`
+	LastInboundAt  int64  `json:"last_inbound_at,omitempty"`
+	LastOutboundAt int64  `json:"last_outbound_at,omitempty"`
+}
+
+const leadCols = `id, phone, name, category, address, source, status, notes, next_followup, last_inbound_at, last_outbound_at`
+
+func scanLead(r interface{ Scan(...any) error }) (*Lead, error) {
+	var l Lead
+	err := r.Scan(&l.ID, &l.Phone, &l.Name, &l.Category, &l.Address, &l.Source, &l.Status,
+		&l.Notes, &l.NextFollowup, &l.LastInboundAt, &l.LastOutboundAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return &l, err
+}
+
+type ImportResult struct {
+	Inserted   int `json:"inserted"`
+	Duplicates int `json:"duplicates"`
+}
+
+// ImportLeads memasukkan leads baru; nomor yang sudah ada dilewati.
+func (s *Store) ImportLeads(ctx context.Context, leads []Lead) (ImportResult, error) {
+	var res ImportResult
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return res, err
+	}
+	defer tx.Rollback()
+	now := time.Now().Unix()
+	for _, l := range leads {
+		r, err := tx.ExecContext(ctx, `INSERT INTO leads (phone, name, category, address, source, status, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, 'belum_dichat', ?, ?) ON CONFLICT(phone) DO NOTHING`,
+			l.Phone, l.Name, l.Category, l.Address, l.Source, now, now)
+		if err != nil {
+			return res, err
+		}
+		if n, _ := r.RowsAffected(); n > 0 {
+			res.Inserted++
+		} else {
+			res.Duplicates++
+		}
+	}
+	return res, tx.Commit()
+}
+
+func (s *Store) GetLead(ctx context.Context, id int64) (*Lead, error) {
+	return scanLead(s.db.QueryRowContext(ctx, `SELECT `+leadCols+` FROM leads WHERE id = ?`, id))
+}
+
+func (s *Store) GetLeadByPhone(ctx context.Context, phone string) (*Lead, error) {
+	return scanLead(s.db.QueryRowContext(ctx, `SELECT `+leadCols+` FROM leads WHERE phone = ?`, phone))
+}
+
+// LeadUpdate: field nil = tidak diubah.
+type LeadUpdate struct {
+	Status       *string
+	Notes        *string
+	AppendNote   *string
+	NextFollowup *string
+	Name         *string
+}
+
+func (s *Store) UpdateLead(ctx context.Context, id int64, u LeadUpdate) (*Lead, error) {
+	l, err := s.GetLead(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if u.Status != nil {
+		if !ValidStatus(*u.Status) {
+			return nil, fmt.Errorf("status %q tidak dikenal; pilihan: %s", *u.Status, strings.Join(Statuses, ", "))
+		}
+		l.Status = *u.Status
+	}
+	if u.Notes != nil {
+		l.Notes = *u.Notes
+	}
+	if u.AppendNote != nil && *u.AppendNote != "" {
+		line := time.Now().Format("2006-01-02") + ": " + *u.AppendNote
+		if l.Notes == "" {
+			l.Notes = line
+		} else {
+			l.Notes += "\n" + line
+		}
+	}
+	if u.NextFollowup != nil {
+		if *u.NextFollowup != "" {
+			if _, err := time.Parse("2006-01-02", *u.NextFollowup); err != nil {
+				return nil, fmt.Errorf("tanggal follow up harus format YYYY-MM-DD")
+			}
+		}
+		l.NextFollowup = *u.NextFollowup
+	}
+	if u.Name != nil {
+		l.Name = *u.Name
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE leads SET status=?, notes=?, next_followup=?, name=?, updated_at=? WHERE id=?`,
+		l.Status, l.Notes, l.NextFollowup, l.Name, time.Now().Unix(), id)
+	return l, err
+}
+
+// ListFollowups: leads dengan jadwal follow up <= tanggal (YYYY-MM-DD),
+// kecuali yang sudah deal atau tidak minat.
+func (s *Store) ListFollowups(ctx context.Context, until string, limit int) ([]Lead, error) {
+	return s.queryLeads(ctx, `SELECT `+leadCols+` FROM leads
+		WHERE next_followup != '' AND next_followup <= ? AND status NOT IN ('deal','tidak_minat')
+		ORDER BY next_followup, id LIMIT ?`, until, limit)
+}
+
+// ListLeads dengan filter status dan kata kunci nama/nomor.
+func (s *Store) ListLeads(ctx context.Context, status, q string, limit int) ([]Lead, error) {
+	where, args := []string{"1=1"}, []any{}
+	if status != "" {
+		where = append(where, "status = ?")
+		args = append(args, status)
+	}
+	if q != "" {
+		where = append(where, "(name LIKE ? OR phone LIKE ?)")
+		args = append(args, "%"+q+"%", "%"+q+"%")
+	}
+	args = append(args, limit)
+	return s.queryLeads(ctx, `SELECT `+leadCols+` FROM leads WHERE `+strings.Join(where, " AND ")+
+		` ORDER BY updated_at DESC LIMIT ?`, args...)
+}
+
+func (s *Store) queryLeads(ctx context.Context, q string, args ...any) ([]Lead, error) {
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Lead
+	for rows.Next() {
+		l, err := scanLead(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *l)
+	}
+	return out, rows.Err()
+}
+
+// ---- Pesan ----
+
+type Message struct {
+	Server  string `json:"server"`
+	Session string `json:"session"`
+	ChatID  string `json:"chat_id"`
+	FromMe  bool   `json:"from_me"`
+	Body    string `json:"body"`
+	TS      int64  `json:"ts"`
+}
+
+// RecordMessage menyimpan pesan dari webhook dan memperbarui leads yang
+// nomornya cocok. Nomor baru yang mengirim pesan dibuat sebagai leads baru.
+// Mengembalikan leads terkait (nil kalau nomor tidak terbaca, misalnya grup).
+func (s *Store) RecordMessage(ctx context.Context, wahaID, phone string, m Message) (*Lead, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	var leadID sql.NullInt64
+	if phone != "" {
+		var id int64
+		var status string
+		err := tx.QueryRowContext(ctx, `SELECT id, status FROM leads WHERE phone = ?`, phone).Scan(&id, &status)
+		now := time.Now().Unix()
+		switch {
+		case errors.Is(err, sql.ErrNoRows) && !m.FromMe:
+			r, err := tx.ExecContext(ctx, `INSERT INTO leads (phone, source, status, created_at, updated_at)
+				VALUES (?, 'whatsapp_masuk', 'membalas', ?, ?)`, phone, now, now)
+			if err != nil {
+				return nil, err
+			}
+			id, _ = r.LastInsertId()
+			leadID = sql.NullInt64{Int64: id, Valid: true}
+		case errors.Is(err, sql.ErrNoRows):
+			// pesan keluar ke nomor yang bukan leads: tidak dicatat sebagai leads
+		case err != nil:
+			return nil, err
+		default:
+			leadID = sql.NullInt64{Int64: id, Valid: true}
+		}
+		if leadID.Valid {
+			if m.FromMe {
+				_, err = tx.ExecContext(ctx, `UPDATE leads SET last_outbound_at = MAX(last_outbound_at, ?),
+					status = CASE WHEN status = 'belum_dichat' THEN 'sudah_dichat' ELSE status END,
+					updated_at = ? WHERE id = ?`, m.TS, now, leadID.Int64)
+			} else {
+				_, err = tx.ExecContext(ctx, `UPDATE leads SET last_inbound_at = MAX(last_inbound_at, ?),
+					status = CASE WHEN status IN ('belum_dichat','sudah_dichat') THEN 'membalas' ELSE status END,
+					updated_at = ? WHERE id = ?`, m.TS, now, leadID.Int64)
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	_, err = tx.ExecContext(ctx, `INSERT INTO messages (id, lead_id, server, session, chat_id, from_me, body, ts)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
+		m.Server+"|"+m.Session+"|"+wahaID, leadID, m.Server, m.Session, m.ChatID, m.FromMe, m.Body, m.TS)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	if !leadID.Valid {
+		return nil, nil
+	}
+	return s.GetLead(ctx, leadID.Int64)
+}
+
+// LeadMessages: pesan terakhir sebuah leads, urut lama ke baru.
+func (s *Store) LeadMessages(ctx context.Context, leadID int64, limit int) ([]Message, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT server, session, chat_id, from_me, body, ts FROM
+		(SELECT * FROM messages WHERE lead_id = ? ORDER BY ts DESC LIMIT ?) ORDER BY ts`, leadID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Message
+	for rows.Next() {
+		var m Message
+		if err := rows.Scan(&m.Server, &m.Session, &m.ChatID, &m.FromMe, &m.Body, &m.TS); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// ---- Jeda kirim ----
+
+func (s *Store) RecordSend(ctx context.Context, server, session, chatID string, cold bool, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sends (server, session, chat_id, cold, ts) VALUES (?, ?, ?, ?, ?)`,
+		server, session, chatID, cold, at.Unix())
+	return err
+}
+
+// LastColdSend: waktu kirim terakhir ke kontak dingin dari satu nomor.
+func (s *Store) LastColdSend(ctx context.Context, server, session string) (time.Time, error) {
+	var ts sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT MAX(ts) FROM sends WHERE server=? AND session=? AND cold=1`,
+		server, session).Scan(&ts)
+	if err != nil || !ts.Valid {
+		return time.Time{}, err
+	}
+	return time.Unix(ts.Int64, 0), nil
+}
+
+// ---- Login admin ----
+
+func hashToken(t string) string {
+	h := sha256.Sum256([]byte(t))
+	return hex.EncodeToString(h[:])
+}
+
+func (s *Store) CreateAdminSession(ctx context.Context, ttl time.Duration) (string, time.Time, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", time.Time{}, err
+	}
+	tok := hex.EncodeToString(b)
+	exp := time.Now().Add(ttl)
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM admin_sessions WHERE expires_at < ?`, time.Now().Unix())
+	_, err := s.db.ExecContext(ctx, `INSERT INTO admin_sessions (token_hash, expires_at) VALUES (?, ?)`,
+		hashToken(tok), exp.Unix())
+	return tok, exp, err
+}
+
+func (s *Store) ValidAdminSession(ctx context.Context, tok string) bool {
+	if tok == "" {
+		return false
+	}
+	var exp int64
+	err := s.db.QueryRowContext(ctx, `SELECT expires_at FROM admin_sessions WHERE token_hash = ?`, hashToken(tok)).Scan(&exp)
+	return err == nil && exp > time.Now().Unix()
+}
+
+func (s *Store) DeleteAdminSession(ctx context.Context, tok string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM admin_sessions WHERE token_hash = ?`, hashToken(tok))
+	return err
+}

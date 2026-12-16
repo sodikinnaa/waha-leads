@@ -1,0 +1,33 @@
+# WAHA + backend waha-leads di satu server.
+# Jalankan: docker compose up -d --build
+# Taruh reverse proxy HTTPS (Caddy/Nginx/Cloudflare Tunnel) di depan port 8080.
+
+services:
+  waha:
+    image: devlikeapro/waha:latest
+    restart: unless-stopped
+    environment:
+      # Cek nama env API key di dokumentasi WAHA versi kamu.
+      WAHA_API_KEY: ${WAHA_KEY_VPS1}
+      WHATSAPP_API_KEY: ${WAHA_KEY_VPS1}
+    volumes:
+      - waha-sessions:/app/.sessions
+    # Sengaja tidak dibuka ke publik; hanya backend yang mengakses.
+
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DB_PATH: /app/data/waha-leads.db
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - app-data:/app/data
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - waha
+
+volumes:
+  waha-sessions:
+  app-data:

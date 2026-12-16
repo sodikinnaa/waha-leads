@@ -1,0 +1,88 @@
+# waha-leads
+
+Backend Go untuk mengelola leads WhatsApp Siap Digital lewat [WAHA](https://waha.devlike.pro), dengan MCP supaya Claude bisa membaca chat, mencari yang belum dibalas, dan membantu follow up.
+
+```
+WhatsApp ──► WAHA (beberapa server, beberapa nomor) ──webhook──► waha-leads (Go + SQLite)
+                                                                   │
+                                     Claude ◄── MCP ───────────────┤
+                         Aplikasi desktop admin ◄── API admin ─────┘
+```
+
+## Tools MCP
+
+| Endpoint | Token | Tools |
+| --- | --- | --- |
+| `/mcp` | `MCP_TOKEN` | 10 tools harian |
+| `/mcp/admin` | `MCP_ADMIN_TOKEN` atau token login admin | 10 tools harian + 4 tools admin |
+
+Harian:
+
+1. `list_accounts`: server dan nomor beserta statusnya
+2. `list_chats`: chat terbaru di satu nomor
+3. `read_chat`: isi percakapan dengan satu kontak
+4. `find_unreplied`: chat yang belum dibalas lebih dari N jam, di semua nomor
+5. `check_number`: cek nomor terdaftar di WhatsApp
+6. `send_message`: kirim teks, dua langkah (pratinjau + `confirm_code`), ada jeda untuk kontak yang belum pernah membalas
+7. `import_leads`: impor CSV (nama, nomor, kategori, alamat, sumber)
+8. `get_lead`: detail leads + riwayat chat
+9. `list_followups`: leads yang jadwal follow up-nya hari ini atau lewat
+10. `update_lead`: ubah status, catatan, jadwal follow up
+
+Admin: `create_session` (buat nomor baru + QR), `get_qr`, `restart_session`, `stop_session` (wajib `confirm=true`).
+
+Status leads: `belum_dichat`, `sudah_dichat`, `membalas`, `minat`, `tidak_minat`, `deal`. Webhook otomatis menaikkan status jadi `sudah_dichat` saat kamu mengirim, dan `membalas` saat leads membalas. Nomor asing yang mengirim pesan otomatis jadi leads baru dengan sumber `whatsapp_masuk`.
+
+## Menjalankan
+
+```bash
+cp config.example.yaml config.yaml
+cp .env.example .env
+go run ./cmd/hashpw          # isi hasilnya ke ADMIN_PASSWORD_HASH
+openssl rand -hex 32         # untuk MCP_TOKEN, MCP_ADMIN_TOKEN, WEBHOOK_SECRET, WAHA_KEY_VPS1
+docker compose up -d --build
+```
+
+Lalu pasang HTTPS di depan port 8080 dan isi `PUBLIC_URL`. Sambungkan Claude ke `https://<PUBLIC_URL>/mcp` sebagai connector dengan header `Authorization: Bearer <MCP_TOKEN>`.
+
+Untuk nomor yang sudah ada di WAHA sebelum sistem ini, pasang webhook manual ke:
+
+```
+<PUBLIC_URL>/webhook/waha/<nama-server>?secret=<WEBHOOK_SECRET>
+```
+
+dengan event `message.any`.
+
+## API admin (untuk aplikasi desktop)
+
+- `POST /api/admin/login` `{"username","password"}` → `{"token","expires_at"}`
+- `POST /api/admin/logout`
+- `GET /api/accounts`
+- `GET /api/leads?status=&q=`
+
+Semua kecuali login memakai header `Authorization: Bearer <token>`.
+
+## Yang perlu dicek ke WAHA versi kamu
+
+Semua endpoint WAHA ada di `internal/waha/client.go`. Ditulis dari pengetahuan umum tentang API WAHA dan belum diuji ke WAHA asli:
+
+- `GET /api/sessions?all=true`, `POST /api/sessions`, `POST /api/sessions/{name}/restart|stop|logout`
+- `GET /api/{session}/auth/qr?format=image`
+- `GET /api/{session}/chats/overview`, `GET /api/{session}/chats/{chatId}/messages`
+- `POST /api/sendText`, `GET /api/contacts/check-exists`
+- Nama env API key di container WAHA (`WAHA_API_KEY` atau `WHATSAPP_API_KEY`)
+- WAHA Core (gratis) kemungkinan hanya mendukung satu sesi per server. Tiga nomor berarti WAHA Plus atau tiga container.
+- Nomor yang tampil sebagai `@lid` (bukan `@c.us`) tidak bisa dicocokkan ke leads lewat nomor.
+
+## Tes
+
+```bash
+go test ./...
+```
+
+Tes memakai WAHA palsu dan menguji: token harian tidak bisa membuka admin, login admin, alur kirim dua langkah, jeda kontak dingin, find_unreplied, impor CSV, webhook, dan follow up.
+
+## Belum dikerjakan
+
+- Aplikasi desktop admin (Wails + shadcn admin).
+- Endpoint API admin untuk sesi dan update leads.

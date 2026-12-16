@@ -1,0 +1,20 @@
+# Salin jadi config.yaml. Rahasia JANGAN ditulis di sini: taruh di .env.
+
+servers:
+  # Satu entri per server WAHA. Tiap server bisa punya beberapa nomor (sesi).
+  - name: vps1
+    url: http://waha:3000
+    api_key_env: WAHA_KEY_VPS1   # nama env yang berisi API key WAHA server ini
+
+  # - name: vps2
+  #   url: https://waha2.siapdigital.id
+  #   api_key_env: WAHA_KEY_VPS2
+
+# Jeda minimal per nomor sebelum chat kontak yang BELUM pernah membalas.
+cold_send_interval: 1h
+
+# find_unreplied: dianggap belum dibalas kalau lebih lama dari ini.
+unreplied_after: 24h
+
+# Masa berlaku login admin (aplikasi desktop / MCP admin).
+admin_session_ttl: 8h

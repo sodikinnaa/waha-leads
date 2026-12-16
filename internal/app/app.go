@@ -1,0 +1,356 @@
+// Package app berisi logika inti: akun WhatsApp di banyak server WAHA,
+// kirim pesan dengan konfirmasi dan jeda, serta pencatatan dari webhook.
+package app
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sodikinnaa/waha-leads/internal/config"
+	"github.com/sodikinnaa/waha-leads/internal/phone"
+	"github.com/sodikinnaa/waha-leads/internal/store"
+	"github.com/sodikinnaa/waha-leads/internal/waha"
+)
+
+type App struct {
+	Cfg     *config.Config
+	Store   *store.Store
+	clients map[string]*waha.Client
+	now     func() time.Time
+
+	mu      sync.Mutex
+	pending map[string]pendingSend
+}
+
+func New(cfg *config.Config, st *store.Store) *App {
+	a := &App{Cfg: cfg, Store: st, clients: map[string]*waha.Client{}, now: time.Now, pending: map[string]pendingSend{}}
+	for _, s := range cfg.Servers {
+		a.clients[s.Name] = waha.New(s.URL, s.APIKey)
+	}
+	return a
+}
+
+// Client mengembalikan klien WAHA. Nama server boleh kosong kalau hanya ada satu server.
+func (a *App) Client(server string) (string, *waha.Client, error) {
+	if server == "" {
+		if len(a.Cfg.Servers) == 1 {
+			server = a.Cfg.Servers[0].Name
+		} else {
+			return "", nil, fmt.Errorf("sebutkan server; pilihan: %s", strings.Join(a.ServerNames(), ", "))
+		}
+	}
+	c, ok := a.clients[server]
+	if !ok {
+		return "", nil, fmt.Errorf("server %q tidak ada; pilihan: %s", server, strings.Join(a.ServerNames(), ", "))
+	}
+	return server, c, nil
+}
+
+func (a *App) ServerNames() []string {
+	out := make([]string, 0, len(a.Cfg.Servers))
+	for _, s := range a.Cfg.Servers {
+		out = append(out, s.Name)
+	}
+	return out
+}
+
+// WebhookURL yang dipasang ke sesi WAHA milik server tertentu.
+func (a *App) WebhookURL(server string) string {
+	if a.Cfg.PublicURL == "" {
+		return ""
+	}
+	return a.Cfg.PublicURL + "/webhook/waha/" + url.PathEscape(server) + "?secret=" + url.QueryEscape(a.Cfg.WebhookSecret)
+}
+
+// ---- Akun ----
+
+type Account struct {
+	Server   string `json:"server"`
+	Session  string `json:"session,omitempty"`
+	Status   string `json:"status,omitempty"`
+	Phone    string `json:"phone,omitempty"`
+	PushName string `json:"push_name,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+// Accounts mengambil semua sesi dari semua server secara paralel.
+func (a *App) Accounts(ctx context.Context) []Account {
+	var (
+		mu  sync.Mutex
+		wg  sync.WaitGroup
+		out []Account
+	)
+	for name, c := range a.clients {
+		wg.Add(1)
+		go func(name string, c *waha.Client) {
+			defer wg.Done()
+			sess, err := c.ListSessions(ctx)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				out = append(out, Account{Server: name, Error: err.Error()})
+				return
+			}
+			for _, s := range sess {
+				acc := Account{Server: name, Session: s.Name, Status: s.Status}
+				if s.Me != nil {
+					acc.Phone = phone.FromChatID(s.Me.ID)
+					acc.PushName = s.Me.PushName
+				}
+				out = append(out, acc)
+			}
+		}(name, c)
+	}
+	wg.Wait()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Server != out[j].Server {
+			return out[i].Server < out[j].Server
+		}
+		return out[i].Session < out[j].Session
+	})
+	return out
+}
+
+// ---- Belum dibalas ----
+
+type Unreplied struct {
+	Server      string `json:"server"`
+	Session     string `json:"session"`
+	ChatID      string `json:"chat_id"`
+	Name        string `json:"name,omitempty"`
+	LastMessage string `json:"last_message"`
+	At          string `json:"at"`
+	HoursWaited int    `json:"hours_waited"`
+}
+
+// FindUnreplied mencari chat pribadi yang pesan terakhirnya dari kontak dan
+// sudah lebih lama dari `after`. server/session kosong = semua akun aktif.
+func (a *App) FindUnreplied(ctx context.Context, server, session string, after time.Duration, perSession int) ([]Unreplied, []string, error) {
+	var targets []Account
+	for _, acc := range a.Accounts(ctx) {
+		if acc.Error != "" || acc.Status != "WORKING" {
+			continue
+		}
+		if server != "" && acc.Server != server {
+			continue
+		}
+		if session != "" && acc.Session != session {
+			continue
+		}
+		targets = append(targets, acc)
+	}
+	if len(targets) == 0 {
+		return nil, nil, errors.New("tidak ada akun aktif (status WORKING) yang cocok")
+	}
+	now := a.now()
+	var out []Unreplied
+	var warnings []string
+	for _, t := range targets {
+		chats, err := a.clients[t.Server].ChatsOverview(ctx, t.Session, perSession)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("%s/%s: %v", t.Server, t.Session, err))
+			continue
+		}
+		for _, ch := range chats {
+			m := ch.LastMessage
+			if m == nil || m.FromMe || strings.HasSuffix(ch.ID, "@g.us") || strings.HasSuffix(ch.ID, "@newsletter") || ch.ID == "status@broadcast" {
+				continue
+			}
+			at := time.Unix(m.Timestamp, 0)
+			if now.Sub(at) < after {
+				continue
+			}
+			out = append(out, Unreplied{
+				Server: t.Server, Session: t.Session, ChatID: ch.ID, Name: ch.Name,
+				LastMessage: m.Body, At: at.Format(time.RFC3339), HoursWaited: int(now.Sub(at).Hours()),
+			})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].HoursWaited > out[j].HoursWaited })
+	return out, warnings, nil
+}
+
+// ---- Kirim pesan dengan konfirmasi ----
+
+type pendingSend struct {
+	Server, Session, ChatID, Text string
+	Cold                          bool
+	Expires                       time.Time
+}
+
+type SendPreview struct {
+	ConfirmCode string `json:"confirm_code"`
+	Server      string `json:"server"`
+	Session     string `json:"session"`
+	To          string `json:"to"`
+	Text        string `json:"text"`
+	Cold        bool   `json:"cold"`
+	ExpiresAt   string `json:"expires_at"`
+	Note        string `json:"note"`
+}
+
+// PrepareSend memeriksa tujuan dan jeda, lalu membuat kode konfirmasi.
+// Pesan BELUM dikirim; panggil ConfirmSend dengan kodenya.
+func (a *App) PrepareSend(ctx context.Context, server, session, to, text string) (*SendPreview, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil, errors.New("isi pesan kosong")
+	}
+	if session == "" {
+		return nil, errors.New("sebutkan session (nomor pengirim); lihat list_accounts")
+	}
+	server, c, err := a.Client(server)
+	if err != nil {
+		return nil, err
+	}
+	chatID, err := phone.ChatID(to)
+	if err != nil {
+		return nil, err
+	}
+	if strings.HasSuffix(chatID, "@c.us") {
+		ex, err := c.CheckExists(ctx, session, phone.FromChatID(chatID))
+		if err != nil {
+			return nil, fmt.Errorf("cek nomor gagal: %w", err)
+		}
+		if !ex.NumberExists {
+			return nil, fmt.Errorf("nomor %s tidak terdaftar di WhatsApp", phone.FromChatID(chatID))
+		}
+		if ex.ChatID != "" {
+			chatID = ex.ChatID
+		}
+	}
+
+	cold, err := a.isCold(ctx, c, session, chatID)
+	if err != nil {
+		return nil, err
+	}
+	note := "Kontak ini sudah pernah membalas, jadi tidak kena jeda."
+	if cold {
+		if err := a.checkColdInterval(ctx, server, session); err != nil {
+			return nil, err
+		}
+		note = fmt.Sprintf("Kontak ini belum pernah membalas. Setelah terkirim, nomor ini harus menunggu %s sebelum chat kontak baru lagi.", a.Cfg.ColdSendInterval.Duration)
+	}
+
+	code, err := randomCode()
+	if err != nil {
+		return nil, err
+	}
+	exp := a.now().Add(10 * time.Minute)
+	a.mu.Lock()
+	for k, p := range a.pending {
+		if a.now().After(p.Expires) {
+			delete(a.pending, k)
+		}
+	}
+	a.pending[code] = pendingSend{Server: server, Session: session, ChatID: chatID, Text: text, Cold: cold, Expires: exp}
+	a.mu.Unlock()
+
+	return &SendPreview{
+		ConfirmCode: code, Server: server, Session: session, To: chatID, Text: text, Cold: cold,
+		ExpiresAt: exp.Format(time.RFC3339),
+		Note:      note + " Tampilkan pratinjau ini ke pemilik dan kirim hanya setelah dia setuju.",
+	}, nil
+}
+
+// ConfirmSend mengirim pesan yang sudah disiapkan PrepareSend. Kode hanya berlaku sekali.
+func (a *App) ConfirmSend(ctx context.Context, code string) (*waha.Message, *pendingSend, error) {
+	a.mu.Lock()
+	p, ok := a.pending[code]
+	if ok {
+		delete(a.pending, code)
+	}
+	a.mu.Unlock()
+	if !ok || a.now().After(p.Expires) {
+		return nil, nil, errors.New("kode konfirmasi tidak dikenal atau kedaluwarsa; siapkan ulang pesannya")
+	}
+	if p.Cold {
+		if err := a.checkColdInterval(ctx, p.Server, p.Session); err != nil {
+			return nil, nil, err
+		}
+	}
+	msg, err := a.clients[p.Server].SendText(ctx, p.Session, p.ChatID, p.Text)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := a.Store.RecordSend(ctx, p.Server, p.Session, p.ChatID, p.Cold, a.now()); err != nil {
+		return msg, &p, fmt.Errorf("terkirim, tapi gagal dicatat: %w", err)
+	}
+	return msg, &p, nil
+}
+
+func (a *App) checkColdInterval(ctx context.Context, server, session string) error {
+	last, err := a.Store.LastColdSend(ctx, server, session)
+	if err != nil {
+		return err
+	}
+	if last.IsZero() {
+		return nil
+	}
+	wait := a.Cfg.ColdSendInterval.Duration - a.now().Sub(last)
+	if wait > 0 {
+		return fmt.Errorf("nomor %s/%s baru saja chat kontak baru; tunggu %s lagi (jeda %s untuk keamanan nomor)",
+			server, session, wait.Round(time.Minute), a.Cfg.ColdSendInterval.Duration)
+	}
+	return nil
+}
+
+// isCold: belum ada satu pun pesan dari kontak di percakapan ini.
+func (a *App) isCold(ctx context.Context, c *waha.Client, session, chatID string) (bool, error) {
+	msgs, err := c.Messages(ctx, session, chatID, 50)
+	if err != nil {
+		var apiErr *waha.APIError
+		if errors.As(err, &apiErr) && apiErr.Status == 404 {
+			return true, nil
+		}
+		return false, fmt.Errorf("baca riwayat chat gagal: %w", err)
+	}
+	for _, m := range msgs {
+		if !m.FromMe {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func randomCode() (string, error) {
+	b := make([]byte, 4)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// ---- Webhook ----
+
+// HandleEvent mencatat pesan dari webhook WAHA ke database.
+func (a *App) HandleEvent(ctx context.Context, server string, ev waha.Event) error {
+	if ev.Event != "message.any" && ev.Event != "message" {
+		return nil
+	}
+	var m waha.Message
+	if err := json.Unmarshal(ev.Payload, &m); err != nil {
+		return fmt.Errorf("payload pesan tidak terbaca: %w", err)
+	}
+	chatID := m.ChatID()
+	if strings.HasSuffix(chatID, "@g.us") || chatID == "status@broadcast" || strings.HasSuffix(chatID, "@newsletter") {
+		return nil
+	}
+	ts := m.Timestamp
+	if ts == 0 {
+		ts = a.now().Unix()
+	}
+	_, err := a.Store.RecordMessage(ctx, m.ID, phone.FromChatID(chatID), store.Message{
+		Server: server, Session: ev.Session, ChatID: chatID, FromMe: m.FromMe, Body: m.Body, TS: ts,
+	})
+	return err
+}
