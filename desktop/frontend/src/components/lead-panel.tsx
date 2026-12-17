@@ -4,6 +4,7 @@ import { api, STATUSES, type Account, type Lead, type LeadDetail, type Status } 
 import { accountLabel } from "@/lib/accounts";
 import { useGuard } from "@/lib/session";
 import { addDays, formatDateTime, formatPhone, todayWIB } from "@/lib/utils";
+import { DraftBox } from "./draft-box";
 import { SendBox } from "./send-box";
 import { Button } from "./ui/button";
 import { Input, Label, NativeSelect, Textarea } from "./ui/input";
@@ -26,6 +27,7 @@ export function LeadPanel({
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [reload, setReload] = useState(0);
+  const [checking, setChecking] = useState(false);
 
   // Pindah leads: kosongkan dulu. Muat ulang (setelah kirim pesan): tampilan lama tetap.
   useEffect(() => {
@@ -63,6 +65,27 @@ export function LeadPanel({
   const l = detail?.lead;
   const today = todayWIB();
 
+  function applyLead(n: Lead) {
+    setDetail((d) => (d ? { ...d, lead: n } : d));
+    onChanged(n);
+  }
+
+  async function checkNumber() {
+    if (!l) return;
+    setChecking(true);
+    setError("");
+    try {
+      const r = await guard(api.CheckNumbers({ lead_ids: [l.id] }));
+      const res = r.results[0];
+      if (res?.status === "error" || res?.status === "format") setError(res.error || "gagal mengecek nomor");
+      else if (res) applyLead({ ...l, wa_check: res.status === "ok" ? "ok" : "invalid" });
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setChecking(false);
+    }
+  }
+
   return (
     <aside className="flex h-full w-[380px] shrink-0 flex-col border-l border-line bg-surface">
       <div className="flex items-start gap-2 border-b border-line px-4 py-3">
@@ -72,6 +95,16 @@ export function LeadPanel({
             <div className="selectable tabular mt-0.5 font-mono text-sm text-ink-2">
               {formatPhone(l.phone)}
               {l.category && <span className="ml-2 font-sans text-ink-3">{l.category}</span>}
+            </div>
+          )}
+          {l && (
+            <div className="mt-1 flex items-center gap-2 text-sm">
+              {l.wa_check === "ok" && <span className="text-accent">✓ Terdaftar di WhatsApp</span>}
+              {l.wa_check === "invalid" && <span className="text-danger">✕ Tidak terdaftar di WhatsApp</span>}
+              {!l.wa_check && <span className="text-ink-3">Nomor belum dicek</span>}
+              <button className="text-ink-2 underline decoration-line-strong underline-offset-2 hover:text-ink disabled:opacity-50" disabled={checking} onClick={checkNumber}>
+                {checking ? "Mengecek…" : l.wa_check ? "Cek ulang" : "Cek nomor"}
+              </button>
             </div>
           )}
         </div>
@@ -195,6 +228,8 @@ export function LeadPanel({
               </ul>
             )}
           </div>
+
+          <DraftBox lead={l} onSaved={applyLead} />
 
           <SendBox lead={l} accounts={accounts} onSent={() => setReload((n) => n + 1)} />
 

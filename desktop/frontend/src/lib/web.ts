@@ -122,6 +122,13 @@ export const webApi: Api = {
   UpdateServer: (name, input) => request("PUT", `/api/servers/${enc(name)}`, input),
   DeleteServer: (name) => request("DELETE", `/api/servers/${enc(name)}`),
   McpInfo: () => request("GET", "/api/mcp"),
+  Templates: () => request("GET", "/api/templates"),
+  SaveTemplate: (t) => (t.id ? request("PUT", `/api/templates/${t.id}`, t) : request("POST", "/api/templates", t)),
+  DeleteTemplate: (id) => request("DELETE", `/api/templates/${id}`),
+  ApplyDrafts: (input) => request("POST", "/api/leads/drafts", input),
+  AutoSendStatus: () => request("GET", "/api/autosend"),
+  SetAutoSend: (cfg) => request("PUT", "/api/autosend", cfg),
+  CheckNumbers: (input) => request("POST", "/api/numbers/check", input),
   PrepareMessage: (to, text, server, session) => request("POST", "/api/messages/prepare", { to, text, server, session }),
   ConfirmMessage: (code) => request("POST", "/api/messages/confirm", { confirm_code: code }),
 };

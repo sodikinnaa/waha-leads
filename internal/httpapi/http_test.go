@@ -477,8 +477,8 @@ func TestToolCount(t *testing.T) {
 	count := func(admin bool) int {
 		return len(mcptools.NewServer(e.app, admin).ListTools())
 	}
-	if d, a := count(false), count(true); d != 11 || a != 16 {
-		t.Fatalf("jumlah tools harian=%d admin=%d, harusnya 11 dan 16", d, a)
+	if d, a := count(false), count(true); d != 16 || a != 22 {
+		t.Fatalf("jumlah tools harian=%d admin=%d, harusnya 16 dan 22", d, a)
 	}
 }
 
@@ -1002,5 +1002,141 @@ func TestEmptyListsAreArrays(t *testing.T) {
 	call("GET", "/api/leads?q=tidak-ada-yang-cocok", nil, &leads)
 	if string(leads) != "[]" {
 		t.Fatalf("daftar leads kosong harus [], dapat %s", leads)
+	}
+}
+
+// Template → pesan per calon leads → rotator auto kirim (giliran nomor, jeda,
+// jam aktif, nomor tidak terdaftar dilewati) → cek nomor.
+func TestTemplateAutoSendAndCheck(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.app.CheckGap = 0
+	now := time.Date(2026, 12, 18, 10, 0, 0, 0, app.WIB)
+	e.app.SetClock(func() time.Time { return now })
+	e.app.Store.ImportLeads(ctx, []store.Lead{
+		{Phone: "6282222222222", Name: "Bimbel A"}, {Phone: "6283333333333"},
+		{Phone: "6289999999999", Name: "Tidak Ada"}, {Phone: "6284444444444", Name: "Sudah"},
+	})
+	byPhone := func(p string) *store.Lead {
+		l, err := e.app.Store.GetLeadByPhone(ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	done := "sudah_dichat"
+	e.app.Store.UpdateLead(ctx, byPhone("6284444444444").ID, store.LeadUpdate{Status: &done})
+	call := adminLogin(t, e)
+
+	var tpl store.Template
+	if code := call("POST", "/api/templates", map[string]string{"name": "Sapaan", "body": "Halo Kak {nama}, kami dari Siap Digital."}, &tpl); code != 200 || tpl.ID == 0 {
+		t.Fatalf("buat template: %d", code)
+	}
+	var res struct {
+		Updated int
+		Error   string
+	}
+	call("POST", "/api/leads/drafts", map[string]any{"template_id": tpl.ID}, &res)
+	if res.Updated != 3 {
+		t.Fatalf("draft harus untuk 3 calon leads, dapat %d (%s)", res.Updated, res.Error)
+	}
+	if d := byPhone("6282222222222").Draft; d != "Halo Kak Bimbel A, kami dari Siap Digital." {
+		t.Fatalf("isian {nama}: %q", d)
+	}
+	if d := byPhone("6283333333333").Draft; d != "Halo Kak, kami dari Siap Digital." {
+		t.Fatalf("nama kosong harus rapi: %q", d)
+	}
+	if byPhone("6284444444444").Draft != "" {
+		t.Fatal("leads yang sudah dichat tidak boleh diberi draft")
+	}
+	if code := call("PATCH", fmt.Sprintf("/api/leads/%d", byPhone("6284444444444").ID), map[string]string{"draft": "x"}, &res); code != 400 {
+		t.Fatalf("draft untuk leads non-calon harus 400, dapat %d", code)
+	}
+
+	// Validasi pengaturan.
+	if code := call("PUT", "/api/autosend", map[string]any{"enabled": true, "numbers": []map[string]string{{"session": "nomor1"}}, "interval_minutes": 30, "start_hour": 8, "end_hour": 20}, &res); code != 400 {
+		t.Fatalf("jeda < 60 harus ditolak, dapat %d", code)
+	}
+	if code := call("PUT", "/api/autosend", map[string]any{"enabled": true, "numbers": []map[string]string{}, "interval_minutes": 60, "start_hour": 8, "end_hour": 20}, &res); code != 400 {
+		t.Fatalf("nyala tanpa nomor harus ditolak, dapat %d", code)
+	}
+	// Belum dinyalakan: tidak ada yang terkirim.
+	if n := e.app.AutoSendTick(ctx); n != 0 {
+		t.Fatalf("mati tapi mengirim %d", n)
+	}
+	var st app.AutoSendStatus
+	if code := call("PUT", "/api/autosend", map[string]any{"enabled": true, "numbers": []map[string]string{{"session": "nomor1"}, {"session": "nomor2"}}, "interval_minutes": 60, "start_hour": 8, "end_hour": 20}, &st); code != 200 || !st.Active || st.Queued != 3 {
+		t.Fatalf("nyalakan: %d %+v", code, st)
+	}
+
+	// Putaran 1: tiap nomor kirim satu.
+	if n := e.app.AutoSendTick(ctx); n != 2 {
+		t.Fatalf("putaran 1 harus kirim 2 (satu per nomor), dapat %d", n)
+	}
+	sessions := map[any]bool{}
+	for _, m := range e.waha.sent {
+		sessions[m["session"]] = true
+	}
+	if len(e.waha.sent) != 2 || !sessions["nomor1"] || !sessions["nomor2"] {
+		t.Fatalf("harus bergiliran dari dua nomor: %v", e.waha.sent)
+	}
+	a := byPhone("6282222222222")
+	if a.Status != "sudah_dichat" || a.Draft != "" || a.WASession == "" || !strings.Contains(a.Notes, "Auto kirim") {
+		t.Fatalf("leads terkirim harus tercatat: %+v", a)
+	}
+	// Masih dalam jeda: tidak kirim.
+	now = now.Add(30 * time.Minute)
+	if n := e.app.AutoSendTick(ctx); n != 0 {
+		t.Fatalf("dalam jeda tidak boleh kirim, dapat %d", n)
+	}
+	// Lewat jeda: sisa antrian nomornya tidak terdaftar → ditandai, dilewati.
+	now = now.Add(31 * time.Minute)
+	if n := e.app.AutoSendTick(ctx); n != 0 || len(e.waha.sent) != 2 {
+		t.Fatalf("nomor tidak terdaftar tidak boleh dikirimi: %d %d", n, len(e.waha.sent))
+	}
+	if c := byPhone("6289999999999"); c.WACheck != "invalid" || c.AutoError == "" {
+		t.Fatalf("nomor tidak terdaftar harus ditandai: %+v", c)
+	}
+	// Di luar jam aktif: tidak kirim walau ada antrian.
+	e.app.Store.ImportLeads(ctx, []store.Lead{{Phone: "6285555555555", Name: "Baru"}})
+	call("POST", "/api/leads/drafts", map[string]any{"text": "Halo {nama}", "only_empty": true}, &res)
+	now = time.Date(2026, 12, 18, 21, 0, 0, 0, app.WIB)
+	if n := e.app.AutoSendTick(ctx); n != 0 {
+		t.Fatalf("di luar jam aktif tidak boleh kirim, dapat %d", n)
+	}
+	call("GET", "/api/autosend", nil, &st)
+	if st.Active || st.Queued != 1 || len(st.Events) < 3 || len(st.Number) != 2 {
+		t.Fatalf("status: %+v", st)
+	}
+
+	// MCP: set_autosend tanpa confirm tidak mengubah; dengan confirm mematikan.
+	_, r := e.callTool(t, "/mcp/admin", "token-admin", "set_autosend", map[string]any{"enabled": false, "confirm": false})
+	if text, _ := resultText(t, r); !strings.Contains(text, "Belum dijalankan") {
+		t.Fatalf("tanpa confirm: %s", text)
+	}
+	if cfg, _ := e.app.AutoSend(ctx); !cfg.Enabled {
+		t.Fatal("tanpa confirm tidak boleh mengubah")
+	}
+	e.callTool(t, "/mcp/admin", "token-admin", "set_autosend", map[string]any{"enabled": false, "confirm": true})
+	if cfg, _ := e.app.AutoSend(ctx); cfg.Enabled || len(cfg.Numbers) != 2 {
+		t.Fatalf("confirm harus mematikan, nomor tetap: %+v", cfg)
+	}
+
+	// Cek nomor lewat MCP (token harian) dan API.
+	_, r = e.callTool(t, "/mcp", "token-harian", "check_numbers", map[string]any{"phones": []string{"0855-5555-5555", "6289999999999", "abc"}})
+	text, isErr := resultText(t, r)
+	if isErr || !strings.Contains(text, `"ok": 1`) || !strings.Contains(text, `"invalid": 2`) || !strings.Contains(text, `"format"`) {
+		t.Fatalf("check_numbers: %s", text)
+	}
+	if byPhone("6285555555555").WACheck != "ok" {
+		t.Fatal("hasil cek harus tersimpan di leads")
+	}
+	var rep app.CheckReport
+	if code := call("POST", "/api/numbers/check", map[string]any{}, &rep); code != 200 || len(rep.Results) != 1 || rep.Remaining != 0 {
+		t.Fatalf("cek leads yang belum dicek: %d %+v", code, rep)
+	}
+	_, r = e.callTool(t, "/mcp", "token-harian", "set_lead_draft", map[string]any{"lead_ids": []int{int(byPhone("6285555555555").ID)}})
+	if text, _ := resultText(t, r); !strings.Contains(text, `"cleared": 1`) {
+		t.Fatalf("kosongkan draft: %s", text)
 	}
 }

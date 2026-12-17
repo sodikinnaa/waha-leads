@@ -81,6 +81,19 @@ CREATE TABLE IF NOT EXISTS servers (
 	updated_at  INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS templates (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	name       TEXT NOT NULL UNIQUE,
+	body       TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS admin_sessions (
 	token_hash TEXT PRIMARY KEY,
 	expires_at INTEGER NOT NULL
@@ -128,9 +141,14 @@ func migrateLeadAccount(db *sql.DB) error {
 		have[name] = true
 	}
 	rows.Close()
-	for _, col := range []string{"wa_server", "wa_session"} {
-		if !have[col] {
-			if _, err := db.Exec(`ALTER TABLE leads ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+	cols := []struct{ name, def string }{
+		{"wa_server", "TEXT NOT NULL DEFAULT ''"}, {"wa_session", "TEXT NOT NULL DEFAULT ''"},
+		{"draft", "TEXT NOT NULL DEFAULT ''"}, {"auto_error", "TEXT NOT NULL DEFAULT ''"},
+		{"wa_check", "TEXT NOT NULL DEFAULT ''"}, {"wa_checked_at", "INTEGER NOT NULL DEFAULT 0"},
+	}
+	for _, c := range cols {
+		if !have[c.name] {
+			if _, err := db.Exec(`ALTER TABLE leads ADD COLUMN ` + c.name + ` ` + c.def); err != nil {
 				return err
 			}
 		}
@@ -164,14 +182,22 @@ type Lead struct {
 	// nomor yang terakhir chat dengannya, atau diatur manual. Kosong = belum ada.
 	WAServer  string `json:"wa_server"`
 	WASession string `json:"wa_session"`
+	// Draft: pesan pertama yang akan dikirim auto kirim (hanya calon leads
+	// yang belum pernah dikirimi). AutoError: alasan auto kirim melewatinya.
+	Draft     string `json:"draft,omitempty"`
+	AutoError string `json:"auto_error,omitempty"`
+	// WACheck: hasil cek nomor di WhatsApp: "" belum dicek, "ok" terdaftar,
+	// "invalid" tidak terdaftar.
+	WACheck     string `json:"wa_check,omitempty"`
+	WACheckedAt int64  `json:"wa_checked_at,omitempty"`
 }
 
-const leadCols = `id, phone, name, category, address, source, status, notes, next_followup, last_inbound_at, last_outbound_at, wa_server, wa_session`
+const leadCols = `id, phone, name, category, address, source, status, notes, next_followup, last_inbound_at, last_outbound_at, wa_server, wa_session, draft, auto_error, wa_check, wa_checked_at`
 
 func scanLead(r interface{ Scan(...any) error }) (*Lead, error) {
 	var l Lead
 	err := r.Scan(&l.ID, &l.Phone, &l.Name, &l.Category, &l.Address, &l.Source, &l.Status,
-		&l.Notes, &l.NextFollowup, &l.LastInboundAt, &l.LastOutboundAt, &l.WAServer, &l.WASession)
+		&l.Notes, &l.NextFollowup, &l.LastInboundAt, &l.LastOutboundAt, &l.WAServer, &l.WASession, &l.Draft, &l.AutoError, &l.WACheck, &l.WACheckedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -225,6 +251,8 @@ type LeadUpdate struct {
 	Name         *string
 	// Account mengganti nomor WA yang memegang leads; [2]string{"",""} mengosongkan.
 	Account *[2]string
+	// Draft mengganti pesan auto kirim (kosong = hapus dari antrian).
+	Draft *string
 }
 
 func (s *Store) UpdateLead(ctx context.Context, id int64, u LeadUpdate) (*Lead, error) {
@@ -266,8 +294,15 @@ func (s *Store) UpdateLead(ctx context.Context, id int64, u LeadUpdate) (*Lead, 
 			return nil, errors.New("server dan sesi nomor WA harus diisi bersamaan (atau dikosongkan bersamaan)")
 		}
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE leads SET status=?, notes=?, next_followup=?, name=?, wa_server=?, wa_session=?, updated_at=? WHERE id=?`,
-		l.Status, l.Notes, l.NextFollowup, l.Name, l.WAServer, l.WASession, time.Now().Unix(), id)
+	if u.Draft != nil {
+		d := strings.TrimSpace(*u.Draft)
+		if d != "" && !l.Queueable() {
+			return nil, errors.New("pesan auto kirim hanya untuk calon leads (status belum_dichat) yang belum pernah dikirimi")
+		}
+		l.Draft, l.AutoError = d, ""
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE leads SET status=?, notes=?, next_followup=?, name=?, wa_server=?, wa_session=?, draft=?, auto_error=?, updated_at=? WHERE id=?`,
+		l.Status, l.Notes, l.NextFollowup, l.Name, l.WAServer, l.WASession, l.Draft, l.AutoError, time.Now().Unix(), id)
 	return l, err
 }
 

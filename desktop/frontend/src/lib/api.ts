@@ -49,6 +49,100 @@ export interface Lead {
   /** Nomor WA (server + sesi WAHA) yang memegang leads; "" = belum ada. */
   wa_server: string;
   wa_session: string;
+  /** Pesan auto kirim (hanya calon leads yang belum pernah dikirimi). */
+  draft?: string;
+  /** Alasan auto kirim melewati leads ini. */
+  auto_error?: string;
+  /** Cek nomor WhatsApp: "" belum, "ok" terdaftar, "invalid" tidak terdaftar. */
+  wa_check?: "" | "ok" | "invalid";
+  wa_checked_at?: number;
+}
+
+/** Calon leads yang boleh diberi pesan auto kirim. */
+export const queueable = (l: Lead) => l.status === "belum_dichat" && !l.last_outbound_at && !l.last_inbound_at;
+
+export interface Template {
+  id: number;
+  name: string;
+  body: string;
+}
+
+export const TEMPLATE_VARS = ["{nama}", "{kategori}", "{alamat}", "{nomor}"];
+
+/** Sama dengan RenderTemplate di Go: isian kosong dihapus beserta spasinya. */
+export function renderTemplate(body: string, l: Pick<Lead, "name" | "category" | "address" | "phone">): string {
+  return body
+    .replaceAll("{nama}", l.name || "")
+    .replaceAll("{kategori}", l.category || "")
+    .replaceAll("{alamat}", l.address || "")
+    .replaceAll("{nomor}", l.phone || "")
+    .split("\n")
+    .map((ln) => ln.replace(/[ \t]{2,}/g, " ").replace(/ +([,.!?])/g, "$1").trimEnd())
+    .join("\n")
+    .trim();
+}
+
+export interface DraftInput {
+  template_id?: number;
+  text?: string;
+  lead_ids?: number[];
+  server?: string;
+  session?: string;
+  only_empty?: boolean;
+}
+
+export interface AutoSendConfig {
+  enabled: boolean;
+  numbers: { Server: string; Session: string }[];
+  interval_minutes: number;
+  start_hour: number;
+  end_hour: number;
+}
+
+export interface AutoEvent {
+  at: string;
+  server: string;
+  session: string;
+  lead_id?: number;
+  name?: string;
+  phone?: string;
+  ok: boolean;
+  message: string;
+}
+
+export interface AutoSendStatus {
+  config: AutoSendConfig;
+  active: boolean;
+  queued: number;
+  now: string;
+  numbers: { server: string; session: string; last_sent?: string; next_at: string }[];
+  events: AutoEvent[];
+}
+
+export interface NumberCheck {
+  input: string;
+  phone?: string;
+  lead_id?: number;
+  name?: string;
+  status: "ok" | "invalid" | "format" | "error";
+  error?: string;
+}
+
+export interface CheckReport {
+  server: string;
+  session: string;
+  results: NumberCheck[];
+  ok: number;
+  invalid: number;
+  failed: number;
+  remaining_unchecked: number;
+}
+
+export interface CheckInput {
+  phones?: string[];
+  lead_ids?: number[];
+  status?: string;
+  limit?: number;
 }
 
 /** Filter nomor WA: session "-" = belum dipegang nomor mana pun, "" = semua. */
@@ -79,6 +173,8 @@ export interface LeadPatch {
   /** Keduanya "" = kosongkan pemegang. */
   wa_server?: string;
   wa_session?: string;
+  /** "" = keluarkan dari antrian auto kirim. */
+  draft?: string;
 }
 
 export interface ImportResult {
@@ -169,6 +265,13 @@ export interface Api {
   /** session kosong = nomor yang memegang leads tujuan. */
   PrepareMessage(to: string, text: string, server: string, session: string): Promise<SendPreview>;
   ConfirmMessage(code: string): Promise<SendResult>;
+  Templates(): Promise<Template[]>;
+  SaveTemplate(t: Template): Promise<Template>;
+  DeleteTemplate(id: number): Promise<void>;
+  ApplyDrafts(input: DraftInput): Promise<{ updated: number }>;
+  AutoSendStatus(): Promise<AutoSendStatus>;
+  SetAutoSend(cfg: AutoSendConfig): Promise<AutoSendStatus>;
+  CheckNumbers(input: CheckInput): Promise<CheckReport>;
 }
 
 declare global {

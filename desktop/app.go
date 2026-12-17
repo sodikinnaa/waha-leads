@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -147,6 +148,10 @@ type Lead struct {
 	LastOutboundAt int64  `json:"last_outbound_at"`
 	WAServer       string `json:"wa_server"`
 	WASession      string `json:"wa_session"`
+	Draft          string `json:"draft,omitempty"`
+	AutoError      string `json:"auto_error,omitempty"`
+	WACheck        string `json:"wa_check,omitempty"`
+	WACheckedAt    int64  `json:"wa_checked_at,omitempty"`
 }
 
 type Message struct {
@@ -170,6 +175,7 @@ type LeadPatch struct {
 	Name         *string `json:"name,omitempty"`
 	WAServer     *string `json:"wa_server,omitempty"`
 	WASession    *string `json:"wa_session,omitempty"`
+	Draft        *string `json:"draft,omitempty"`
 }
 
 type ImportResult struct {
@@ -342,6 +348,46 @@ func (a *App) PrepareMessage(to, text, server, session string) (*SendPreview, er
 func (a *App) ConfirmMessage(code string) (*SendResult, error) {
 	var out SendResult
 	return &out, a.call(http.MethodPost, "/api/messages/confirm", map[string]string{"confirm_code": code}, &out)
+}
+
+// ---- Template, auto kirim, cek nomor ----
+// Bentuk data mengikuti API server apa adanya (tipe di frontend/src/lib/api.ts).
+
+func (a *App) Templates() (any, error) {
+	var out any
+	return out, a.call(http.MethodGet, "/api/templates", nil, &out)
+}
+
+func (a *App) SaveTemplate(t map[string]any) (any, error) {
+	var out any
+	if id, _ := t["id"].(float64); id > 0 {
+		return out, a.call(http.MethodPut, "/api/templates/"+strconv.FormatInt(int64(id), 10), t, &out)
+	}
+	return out, a.call(http.MethodPost, "/api/templates", t, &out)
+}
+
+func (a *App) DeleteTemplate(id int64) error {
+	return a.call(http.MethodDelete, "/api/templates/"+strconv.FormatInt(id, 10), nil, nil)
+}
+
+func (a *App) ApplyDrafts(input map[string]any) (any, error) {
+	var out any
+	return out, a.call(http.MethodPost, "/api/leads/drafts", input, &out)
+}
+
+func (a *App) AutoSendStatus() (any, error) {
+	var out any
+	return out, a.call(http.MethodGet, "/api/autosend", nil, &out)
+}
+
+func (a *App) SetAutoSend(cfg map[string]any) (any, error) {
+	var out any
+	return out, a.call(http.MethodPut, "/api/autosend", cfg, &out)
+}
+
+func (a *App) CheckNumbers(input map[string]any) (any, error) {
+	var out any
+	return out, a.call(http.MethodPost, "/api/numbers/check", input, &out)
 }
 
 // ---- Akses MCP ----

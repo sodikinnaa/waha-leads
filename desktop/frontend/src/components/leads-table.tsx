@@ -61,7 +61,19 @@ export function LeadsTable({
               <span className="font-medium">{l.name || <span className="text-ink-3">Tanpa nama</span>}</span>
               {l.category && <span className="ml-2 text-sm text-ink-3">{l.category}</span>}
             </td>
-            <td className="tabular truncate px-2 py-[7px] font-mono text-sm text-ink-2">{formatPhone(l.phone)}</td>
+            <td className="tabular truncate px-2 py-[7px] font-mono text-sm text-ink-2">
+              {formatPhone(l.phone)}
+              {l.wa_check === "invalid" && (
+                <span className="ml-1.5 font-sans text-danger" title="Tidak terdaftar di WhatsApp">
+                  ✕ WA
+                </span>
+              )}
+              {l.draft && l.wa_check !== "invalid" && !l.auto_error && (
+                <span className="ml-1.5 font-sans text-accent" title={"Di antrian auto kirim: " + l.draft}>
+                  ● antri
+                </span>
+              )}
+            </td>
             <td className="truncate px-2 py-[7px] text-sm text-ink-2" title={numberLabel(l)}>
               {numberLabel(l) || <span className="text-ink-3">–</span>}
             </td>

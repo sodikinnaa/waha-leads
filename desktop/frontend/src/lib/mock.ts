@@ -1,5 +1,6 @@
 // Data contoh untuk mengerjakan tampilan di browser. Semua nama dan nomor fiktif.
-import type { Account, Api, Lead, LeadPatch, Message, ServerInfo, Status } from "./api";
+import { queueable, renderTemplate } from "./api";
+import type { Account, Api, AutoEvent, AutoSendConfig, AutoSendStatus, Lead, LeadPatch, Message, NumberCheck, ServerInfo, Status, Template } from "./api";
 
 const now = Math.floor(Date.now() / 1000);
 const H = 3600;
@@ -75,6 +76,28 @@ let servers: ServerInfo[] = [
   { name: "vps1", url: "http://waha:3000", api_key_hint: "…9f2c", has_api_key: true, created_at: now - 86400 * 3, webhook: true },
 ];
 
+let templates: Template[] = [
+  { id: 1, name: "Sapaan pertama", body: "Halo Kak {nama}, perkenalkan saya dari Siap Digital. Kami bantu {kategori} punya sistem absensi & pembayaran online. Boleh saya kirim info singkatnya?" },
+  { id: 2, name: "Tawaran demo", body: "Selamat siang Kak {nama}, boleh minta waktu 10 menit untuk demo sistemnya?" },
+];
+let autosend: AutoSendConfig = { enabled: false, numbers: [{ Server: "vps1", Session: "nomor1" }], interval_minutes: 60, start_hour: 8, end_hour: 20 };
+const autoEvents: AutoEvent[] = [
+  { at: new Date(Date.now() - 50 * 60_000).toISOString(), server: "vps1", session: "nomor1", lead_id: 3, name: "Bimbel Cahaya", phone: "6281234567892", ok: true, message: "terkirim" },
+  { at: new Date(Date.now() - 110 * 60_000).toISOString(), server: "vps1", session: "nomor1", lead_id: 9, phone: "6281234567899", ok: false, message: "dilewati: nomor 6281234567899 tidak terdaftar di WhatsApp" },
+];
+const mockQueued = () => leads.filter((l) => queueable(l) && l.draft && !l.auto_error && l.wa_check !== "invalid").length;
+const mockStatus = (): AutoSendStatus => {
+  const h = new Date().getHours();
+  return {
+    config: structuredClone(autosend),
+    active: autosend.enabled && h >= autosend.start_hour && h < autosend.end_hour,
+    queued: mockQueued(),
+    now: new Date().toISOString(),
+    numbers: autosend.numbers.map((n) => ({ server: n.Server, session: n.Session, last_sent: autoEvents[0].at, next_at: new Date(Date.now() + 10 * 60_000).toISOString() })),
+    events: autoEvents,
+  };
+};
+
 const wait = <T,>(v: T, ms = 150) => new Promise<T>((r) => setTimeout(() => r(structuredClone(v)), ms));
 let loggedIn = false;
 
@@ -116,6 +139,11 @@ export const mockApi: Api = {
       if (p.next_followup !== undefined) n.next_followup = p.next_followup;
       if (p.name) n.name = p.name;
       if (p.wa_session !== undefined) [n.wa_server, n.wa_session] = [p.wa_server ?? "", p.wa_session];
+      if (p.draft !== undefined) {
+        if (p.draft && !queueable(n)) throw "pesan auto kirim hanya untuk calon leads (status belum_dichat) yang belum pernah dikirimi";
+        n.draft = p.draft;
+        n.auto_error = "";
+      }
       if (p.note) n.notes = (n.notes ? n.notes + "\n" : "") + `${today}: ${p.note}`;
       return n;
     });
@@ -191,6 +219,61 @@ export const mockApi: Api = {
   ConfirmMessage: async () => {
     await wait(null, 500);
     return { sent: true, server: "vps1", session: "nomor1", to: "" };
+  },
+  Templates: () => wait(templates),
+  SaveTemplate: async (t) => {
+    if (!t.name.trim() || !t.body.trim()) throw "nama dan isi template wajib diisi";
+    if (templates.some((x) => x.name === t.name.trim() && x.id !== t.id)) throw "nama template sudah dipakai";
+    const saved = { ...t, id: t.id || Math.max(0, ...templates.map((x) => x.id)) + 1 };
+    templates = t.id ? templates.map((x) => (x.id === t.id ? saved : x)) : [...templates, saved];
+    return wait(saved, 300);
+  },
+  DeleteTemplate: async (id) => {
+    templates = templates.filter((x) => x.id !== id);
+    await wait(null);
+  },
+  ApplyDrafts: async (input) => {
+    const body = input.template_id ? templates.find((t) => t.id === input.template_id)?.body : input.text;
+    if (!body?.trim()) throw "pilih template atau isi teks pesan";
+    let updated = 0;
+    leads = leads.map((l) => {
+      if (!queueable(l) || (input.lead_ids?.length && !input.lead_ids.includes(l.id)) || (input.only_empty && l.draft)) return l;
+      if (input.session === "-" ? l.wa_session : input.session && l.wa_session !== input.session) return l;
+      updated++;
+      return { ...l, draft: renderTemplate(body, l), auto_error: "" };
+    });
+    return wait({ updated }, 400);
+  },
+  AutoSendStatus: () => wait(mockStatus()),
+  SetAutoSend: async (cfg) => {
+    if (cfg.interval_minutes < 60) throw "jeda per nomor minimal 60 menit";
+    if (cfg.start_hour >= cfg.end_hour) throw "jam aktif tidak valid (mulai harus lebih kecil dari selesai, 0-24)";
+    if (cfg.enabled && !cfg.numbers.length) throw "pilih minimal satu nomor pengirim sebelum menyalakan auto kirim";
+    autosend = structuredClone(cfg);
+    return wait(mockStatus(), 300);
+  },
+  CheckNumbers: async (input) => {
+    const targets = input.phones?.length
+      ? input.phones.map((p) => ({ input: p, lead: leads.find((l) => l.phone === p.replace(/\D/g, "").replace(/^0/, "62")) }))
+      : leads
+          .filter((l) => (input.lead_ids?.length ? input.lead_ids.includes(l.id) : !l.wa_check && (!input.status || l.status === input.status)))
+          .slice(0, input.limit || 30)
+          .map((l) => ({ input: l.phone, lead: l }));
+    const results: NumberCheck[] = targets.map(({ input, lead }) => {
+      const phone = input.replace(/\D/g, "").replace(/^0/, "62");
+      if (phone.length < 9) return { input, status: "format", error: `nomor tidak valid: "${input}"` };
+      const status = phone.endsWith("9") ? "invalid" : "ok";
+      if (lead) lead.wa_check = status;
+      return { input, phone, lead_id: lead?.id, name: lead?.name, status };
+    });
+    await wait(null, 200 * results.length);
+    return {
+      server: "vps1", session: "nomor1", results,
+      ok: results.filter((r) => r.status === "ok").length,
+      invalid: results.filter((r) => r.status === "invalid" || r.status === "format").length,
+      failed: 0,
+      remaining_unchecked: leads.filter((l) => !l.wa_check).length,
+    };
   },
   McpInfo: () =>
     wait({

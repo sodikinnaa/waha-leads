@@ -1,0 +1,305 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/sodikinnaa/waha-leads/internal/store"
+)
+
+// WIB: jam aktif auto kirim dihitung dalam waktu Indonesia Barat.
+var WIB = time.FixedZone("WIB", 7*3600)
+
+// SetClock mengganti sumber waktu (untuk tes).
+func (a *App) SetClock(now func() time.Time) { a.now = now }
+
+// ---- Template ----
+
+var (
+	multiSpace = regexp.MustCompile(`[ \t]{2,}`)
+	spaceComma = regexp.MustCompile(` +([,.!?])`)
+)
+
+// RenderTemplate mengisi {nama}, {kategori}, {alamat}, {nomor} dari data leads.
+// Isian kosong dihapus beserta spasi berlebihnya ("Halo Kak {nama}," → "Halo Kak,").
+func RenderTemplate(body string, l *store.Lead) string {
+	r := strings.NewReplacer("{nama}", l.Name, "{kategori}", l.Category, "{alamat}", l.Address, "{nomor}", l.Phone)
+	out := r.Replace(body)
+	lines := strings.Split(out, "\n")
+	for i, ln := range lines {
+		lines[i] = strings.TrimRight(spaceComma.ReplaceAllString(multiSpace.ReplaceAllString(ln, " "), "$1"), " ")
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
+}
+
+// ApplyDrafts mengisi pesan auto kirim di calon leads: dari template
+// (diisi per leads) atau teks yang sama. Mengembalikan jumlah leads yang diisi.
+func (a *App) ApplyDrafts(ctx context.Context, templateID int64, text string, t store.DraftTarget) (int, error) {
+	body := strings.TrimSpace(text)
+	if templateID > 0 {
+		tpl, err := a.Store.GetTemplate(ctx, templateID)
+		if err != nil {
+			return 0, fmt.Errorf("template: %w", err)
+		}
+		body = tpl.Body
+	}
+	if body == "" {
+		return 0, errors.New("pilih template atau isi teks pesan")
+	}
+	leads, err := a.Store.QueueCandidates(ctx, t)
+	if err != nil {
+		return 0, err
+	}
+	drafts := make(map[int64]string, len(leads))
+	for i := range leads {
+		if d := RenderTemplate(body, &leads[i]); d != "" {
+			drafts[leads[i].ID] = d
+		}
+	}
+	return a.Store.SetDrafts(ctx, drafts)
+}
+
+// ---- Pengaturan auto kirim ----
+
+type AutoSendConfig struct {
+	Enabled bool            `json:"enabled"`
+	Numbers []store.Account `json:"numbers"`
+	// Jeda minimal antarpesan per nomor, menit (minimal 60).
+	IntervalMinutes int `json:"interval_minutes"`
+	// Jam aktif WIB: mulai <= jam < selesai.
+	StartHour int `json:"start_hour"`
+	EndHour   int `json:"end_hour"`
+}
+
+const autoSendKey = "autosend"
+
+func defaultAutoSend() AutoSendConfig {
+	return AutoSendConfig{Numbers: []store.Account{}, IntervalMinutes: 60, StartHour: 8, EndHour: 20}
+}
+
+func (a *App) AutoSend(ctx context.Context) (AutoSendConfig, error) {
+	cfg := defaultAutoSend()
+	_, err := a.Store.GetSetting(ctx, autoSendKey, &cfg)
+	if cfg.Numbers == nil {
+		cfg.Numbers = []store.Account{}
+	}
+	return cfg, err
+}
+
+func (a *App) SetAutoSend(ctx context.Context, cfg AutoSendConfig) (AutoSendConfig, error) {
+	if cfg.IntervalMinutes < 60 {
+		return cfg, errors.New("jeda per nomor minimal 60 menit")
+	}
+	if cfg.StartHour < 0 || cfg.EndHour > 24 || cfg.StartHour >= cfg.EndHour {
+		return cfg, errors.New("jam aktif tidak valid (mulai harus lebih kecil dari selesai, 0-24)")
+	}
+	seen := map[store.Account]bool{}
+	nums := []store.Account{}
+	for _, n := range cfg.Numbers {
+		acc, err := a.LeadAccount(n.Server, n.Session)
+		if err != nil {
+			return cfg, err
+		}
+		if acc[1] == "" {
+			continue
+		}
+		k := store.Account{Server: acc[0], Session: acc[1]}
+		if !seen[k] {
+			seen[k] = true
+			nums = append(nums, k)
+		}
+	}
+	cfg.Numbers = nums
+	if cfg.Enabled && len(nums) == 0 {
+		return cfg, errors.New("pilih minimal satu nomor pengirim sebelum menyalakan auto kirim")
+	}
+	return cfg, a.Store.SetSetting(ctx, autoSendKey, cfg)
+}
+
+// ---- Status & log ----
+
+type AutoEvent struct {
+	At      string `json:"at"`
+	Server  string `json:"server"`
+	Session string `json:"session"`
+	LeadID  int64  `json:"lead_id,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Phone   string `json:"phone,omitempty"`
+	OK      bool   `json:"ok"`
+	Message string `json:"message"`
+}
+
+type AutoNumberState struct {
+	Server   string `json:"server"`
+	Session  string `json:"session"`
+	LastSent string `json:"last_sent,omitempty"`
+	NextAt   string `json:"next_at"`
+}
+
+type AutoSendStatus struct {
+	Config AutoSendConfig    `json:"config"`
+	Active bool              `json:"active"` // menyala dan sedang di jam aktif
+	Queued int               `json:"queued"`
+	Now    string            `json:"now"`
+	Number []AutoNumberState `json:"numbers"`
+	Events []AutoEvent       `json:"events"`
+}
+
+func (a *App) logAuto(e AutoEvent) {
+	e.At = a.now().In(WIB).Format(time.RFC3339)
+	a.autoMu.Lock()
+	a.autoEvents = append([]AutoEvent{e}, a.autoEvents...)
+	if len(a.autoEvents) > 30 {
+		a.autoEvents = a.autoEvents[:30]
+	}
+	a.autoMu.Unlock()
+	slog.Info("auto kirim", "nomor", e.Server+"/"+e.Session, "leads", e.LeadID, "ok", e.OK, "pesan", e.Message)
+}
+
+// interval efektif: pengaturan, tapi tidak lebih cepat dari jeda kontak dingin.
+func (a *App) autoInterval(cfg AutoSendConfig) time.Duration {
+	d := time.Duration(cfg.IntervalMinutes) * time.Minute
+	if a.Cfg.ColdSendInterval.Duration > d {
+		d = a.Cfg.ColdSendInterval.Duration
+	}
+	return d
+}
+
+func inHours(cfg AutoSendConfig, t time.Time) bool {
+	h := t.In(WIB).Hour()
+	return h >= cfg.StartHour && h < cfg.EndHour
+}
+
+func (a *App) AutoSendStatus(ctx context.Context) (*AutoSendStatus, error) {
+	cfg, err := a.AutoSend(ctx)
+	if err != nil {
+		return nil, err
+	}
+	q, err := a.Store.CountQueued(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := a.now()
+	st := &AutoSendStatus{Config: cfg, Active: cfg.Enabled && inHours(cfg, now), Queued: q,
+		Now: now.In(WIB).Format(time.RFC3339), Number: []AutoNumberState{}}
+	for _, n := range cfg.Numbers {
+		last, err := a.Store.LastColdSend(ctx, n.Server, n.Session)
+		if err != nil {
+			return nil, err
+		}
+		ns := AutoNumberState{Server: n.Server, Session: n.Session, NextAt: now.In(WIB).Format(time.RFC3339)}
+		if !last.IsZero() {
+			ns.LastSent = last.In(WIB).Format(time.RFC3339)
+			if next := last.Add(a.autoInterval(cfg)); next.After(now) {
+				ns.NextAt = next.In(WIB).Format(time.RFC3339)
+			}
+		}
+		st.Number = append(st.Number, ns)
+	}
+	a.autoMu.Lock()
+	st.Events = append([]AutoEvent{}, a.autoEvents...)
+	a.autoMu.Unlock()
+	return st, nil
+}
+
+// ---- Worker ----
+
+// RunAutoSend memeriksa antrian tiap menit sampai ctx selesai.
+func (a *App) RunAutoSend(ctx context.Context) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			a.AutoSendTick(ctx)
+		}
+	}
+}
+
+// AutoSendTick: satu putaran. Setiap nomor terpilih yang jedanya sudah lewat
+// mengirim satu pesan ke leads antrian berikutnya. Mengembalikan jumlah terkirim.
+func (a *App) AutoSendTick(ctx context.Context) int {
+	if !a.autoRun.TryLock() {
+		return 0 // putaran sebelumnya masih jalan
+	}
+	defer a.autoRun.Unlock()
+	cfg, err := a.AutoSend(ctx)
+	if err != nil || !cfg.Enabled || len(cfg.Numbers) == 0 || !inHours(cfg, a.now()) {
+		return 0
+	}
+	interval := a.autoInterval(cfg)
+	// Rotasi: nomor pertama bergeser tiap putaran supaya antrian terbagi rata.
+	a.autoMu.Lock()
+	start := a.autoRotor % len(cfg.Numbers)
+	a.autoRotor++
+	a.autoMu.Unlock()
+
+	sent := 0
+	for i := range cfg.Numbers {
+		n := cfg.Numbers[(start+i)%len(cfg.Numbers)]
+		last, err := a.Store.LastColdSend(ctx, n.Server, n.Session)
+		if err != nil || (!last.IsZero() && a.now().Sub(last) < interval) {
+			continue
+		}
+		if a.autoSendOne(ctx, n) {
+			sent++
+		}
+	}
+	return sent
+}
+
+// autoSendOne mengirim ke satu leads dari satu nomor. Leads yang nomornya tidak
+// ada di WhatsApp ditandai dan dilewati (dicoba sampai 5 leads per putaran).
+func (a *App) autoSendOne(ctx context.Context, n store.Account) bool {
+	var skip []int64
+	for try := 0; try < 5; try++ {
+		l, err := a.Store.NextQueued(ctx, n.Server, n.Session, skip)
+		if errors.Is(err, store.ErrNotFound) {
+			return false
+		}
+		if err != nil {
+			a.logAuto(AutoEvent{Server: n.Server, Session: n.Session, Message: err.Error()})
+			return false
+		}
+		ev := AutoEvent{Server: n.Server, Session: n.Session, LeadID: l.ID, Name: l.Name, Phone: l.Phone}
+		prev, err := a.PrepareSend(ctx, n.Server, n.Session, l.Phone, l.Draft)
+		if err != nil {
+			msg := err.Error()
+			if strings.Contains(msg, "tidak terdaftar di WhatsApp") || strings.Contains(msg, "nomor tidak valid") {
+				_ = a.Store.SetWACheck(ctx, l.Phone, "invalid", a.now())
+				_ = a.Store.SetAutoError(ctx, l.ID, msg)
+				ev.Message = "dilewati: " + msg
+				a.logAuto(ev)
+				skip = append(skip, l.ID)
+				continue
+			}
+			// Masalah di nomor/server (sesi mati, jeda, jaringan): coba lagi putaran berikutnya.
+			ev.Message = "ditunda: " + msg
+			a.logAuto(ev)
+			return false
+		}
+		_ = a.Store.SetWACheck(ctx, l.Phone, "ok", a.now())
+		msg, _, err := a.ConfirmSend(ctx, prev.ConfirmCode)
+		if err != nil && msg == nil {
+			ev.Message = "gagal kirim: " + err.Error()
+			a.logAuto(ev)
+			return false
+		}
+		if err := a.Store.MarkAutoSent(ctx, l.ID, prev.Server, prev.Session, a.now()); err != nil {
+			ev.Message = "terkirim, tapi gagal dicatat: " + err.Error()
+		} else {
+			ev.Message = "terkirim"
+		}
+		ev.OK = true
+		a.logAuto(ev)
+		return true
+	}
+	return false
+}

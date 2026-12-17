@@ -28,6 +28,14 @@ type App struct {
 	Box   *secret.Box
 	now   func() time.Time
 
+	// Auto kirim: autoRun mencegah putaran tumpang tindih; autoMu menjaga log & rotor.
+	autoRun    sync.Mutex
+	autoMu     sync.Mutex
+	autoEvents []AutoEvent
+	autoRotor  int
+	// CheckGap: jeda antarcek nomor supaya tidak membanjiri WhatsApp.
+	CheckGap time.Duration
+
 	srvMu   sync.RWMutex
 	clients map[string]*waha.Client
 	names   []string // urutan sesuai waktu ditambahkan
@@ -39,7 +47,7 @@ type App struct {
 // New membuat App dan memuat server dari database. Server di config.yaml
 // yang belum ada di database dimasukkan dulu (isian awal).
 func New(ctx context.Context, cfg *config.Config, st *store.Store, box *secret.Box) (*App, error) {
-	a := &App{Cfg: cfg, Store: st, Box: box, clients: map[string]*waha.Client{}, now: time.Now, pending: map[string]pendingSend{}}
+	a := &App{Cfg: cfg, Store: st, Box: box, clients: map[string]*waha.Client{}, now: time.Now, pending: map[string]pendingSend{}, CheckGap: 700 * time.Millisecond}
 	for _, s := range cfg.Servers {
 		enc, err := box.Encrypt(s.APIKey)
 		if err != nil {
