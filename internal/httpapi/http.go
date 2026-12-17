@@ -106,7 +106,7 @@ func Handler(a *app.App) http.Handler {
 		writeJSON(w, http.StatusOK, a.Accounts(r.Context()))
 	}))
 	mux.Handle("GET /api/leads", adminOnly(func(w http.ResponseWriter, r *http.Request) {
-		list, err := a.Store.ListLeads(r.Context(), r.URL.Query().Get("status"), r.URL.Query().Get("q"), 500)
+		list, err := a.Store.ListLeads(r.Context(), r.URL.Query().Get("status"), r.URL.Query().Get("q"), accountQuery(r), 500)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -150,14 +150,24 @@ func Handler(a *app.App) http.Handler {
 			NextFollowup *string `json:"next_followup"`
 			Note         *string `json:"note"`
 			Name         *string `json:"name"`
+			// Nomor WA yang memegang leads; keduanya "" = kosongkan.
+			WAServer  *string `json:"wa_server"`
+			WASession *string `json:"wa_session"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body tidak valid"})
 			return
 		}
-		l, err := a.Store.UpdateLead(r.Context(), id, store.LeadUpdate{
-			Status: in.Status, NextFollowup: in.NextFollowup, AppendNote: in.Note, Name: in.Name,
-		})
+		u := store.LeadUpdate{Status: in.Status, NextFollowup: in.NextFollowup, AppendNote: in.Note, Name: in.Name}
+		if in.WAServer != nil || in.WASession != nil {
+			acc, err := a.LeadAccount(deref(in.WAServer), deref(in.WASession))
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			u.Account = &acc
+		}
+		l, err := a.Store.UpdateLead(r.Context(), id, u)
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -190,7 +200,7 @@ func Handler(a *app.App) http.Handler {
 		if until == "" {
 			until = time.Now().In(mcptools.Jakarta).Format("2006-01-02")
 		}
-		list, err := a.Store.ListFollowups(r.Context(), until, 500)
+		list, err := a.Store.ListFollowups(r.Context(), until, accountQuery(r), 500)
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -368,6 +378,19 @@ func validSessionName(s string) bool {
 		}
 	}
 	return true
+}
+
+// accountQuery: filter nomor WA dari ?server=&session= (session "-" = belum dipegang).
+func accountQuery(r *http.Request) store.Account {
+	q := r.URL.Query()
+	return store.Account{Server: strings.TrimSpace(q.Get("server")), Session: strings.TrimSpace(q.Get("session"))}
+}
+
+func deref(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

@@ -13,8 +13,8 @@ WhatsApp ──► WAHA (beberapa server, beberapa nomor) ──webhook──►
 
 | Endpoint | Token | Tools |
 | --- | --- | --- |
-| `/mcp` | `MCP_TOKEN` | 10 tools harian |
-| `/mcp/admin` | `MCP_ADMIN_TOKEN` atau token login admin | 10 tools harian + 4 tools admin |
+| `/mcp` | `MCP_TOKEN` | 11 tools harian |
+| `/mcp/admin` | `MCP_ADMIN_TOKEN` atau token login admin | 11 tools harian + 4 tools admin |
 
 Harian:
 
@@ -23,13 +23,16 @@ Harian:
 3. `read_chat`: isi percakapan dengan satu kontak
 4. `find_unreplied`: chat yang belum dibalas lebih dari N jam, di semua nomor
 5. `check_number`: cek nomor terdaftar di WhatsApp
-6. `send_message`: kirim teks, dua langkah (pratinjau + `confirm_code`), ada jeda untuk kontak yang belum pernah membalas
+6. `send_message`: kirim teks, dua langkah (pratinjau + `confirm_code`), ada jeda untuk kontak yang belum pernah membalas. Tanpa `session`, dikirim dari nomor yang memegang leads tujuan
 7. `import_leads`: impor CSV (nama, nomor, kategori, alamat, sumber)
 8. `get_lead`: detail leads + riwayat chat
-9. `list_followups`: leads yang jadwal follow up-nya hari ini atau lewat
-10. `update_lead`: ubah status, catatan, jadwal follow up
+9. `list_followups`: leads yang jadwal follow up-nya hari ini atau lewat, bisa difilter per nomor WA
+10. `update_lead`: ubah status, catatan, jadwal follow up, dan nomor WA pemegang
+11. `list_leads`: daftar leads dengan filter status, kata kunci, dan nomor WA, plus jumlah leads per nomor
 
 Admin: `create_session` (buat nomor baru + QR), `get_qr`, `restart_session`, `stop_session` (wajib `confirm=true`).
+
+**Beberapa nomor WA.** Tiap leads mencatat nomor WA kita yang memegangnya (`wa_server`/`wa_session`): otomatis nomor yang terakhir chat dengannya (masuk maupun keluar), atau diatur manual dari dashboard / `update_lead` untuk membagi leads. Daftar leads dan follow up bisa difilter per nomor.
 
 Status leads: `belum_dichat`, `sudah_dichat`, `membalas`, `minat`, `tidak_minat`, `deal`. Webhook otomatis menaikkan status jadi `sudah_dichat` saat kamu mengirim, dan `membalas` saat leads membalas. Nomor asing yang mengirim pesan otomatis jadi leads baru dengan sumber `whatsapp_masuk`.
 

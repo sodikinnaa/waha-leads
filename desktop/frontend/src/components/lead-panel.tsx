@@ -1,13 +1,24 @@
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, STATUSES, type Lead, type LeadDetail, type Status } from "@/lib/api";
+import { api, STATUSES, type Account, type Lead, type LeadDetail, type Status } from "@/lib/api";
+import { accountLabel } from "@/lib/accounts";
 import { useGuard } from "@/lib/session";
 import { addDays, formatDateTime, formatPhone, todayWIB } from "@/lib/utils";
 import { Button } from "./ui/button";
 import { Input, Label, NativeSelect, Textarea } from "./ui/input";
 
 /** Panel kanan: detail satu leads, ubah status/jadwal, tambah catatan, riwayat chat. */
-export function LeadPanel({ id, onChanged, onClose }: { id: number; onChanged: (l: Lead) => void; onClose: () => void }) {
+export function LeadPanel({
+  id,
+  accounts,
+  onChanged,
+  onClose,
+}: {
+  id: number;
+  accounts: Account[];
+  onChanged: (l: Lead) => void;
+  onClose: () => void;
+}) {
   const guard = useGuard();
   const [detail, setDetail] = useState<LeadDetail | null>(null);
   const [error, setError] = useState("");
@@ -92,6 +103,30 @@ export function LeadPanel({ id, onChanged, onClose }: { id: number; onChanged: (
                 disabled={saving}
                 onChange={(e) => save({ next_followup: e.target.value })}
               />
+            </div>
+            <div className="col-span-2">
+              <Label htmlFor="wa">Dipegang nomor WA</Label>
+              <NativeSelect
+                id="wa"
+                value={l.wa_session ? `${l.wa_server}/${l.wa_session}` : ""}
+                disabled={saving}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  const i = v.indexOf("/");
+                  save(v ? { wa_server: v.slice(0, i), wa_session: v.slice(i + 1) } : { wa_server: "", wa_session: "" });
+                }}
+              >
+                <option value="">Belum dipegang nomor</option>
+                {l.wa_session && !accounts.some((a) => a.server === l.wa_server && a.session === l.wa_session) && (
+                  <option value={`${l.wa_server}/${l.wa_session}`}>{l.wa_session} (tidak aktif)</option>
+                )}
+                {accounts.map((a) => (
+                  <option key={a.server + "/" + a.session} value={`${a.server}/${a.session}`}>
+                    {accountLabel(accounts, a.server, a.session)}
+                  </option>
+                ))}
+              </NativeSelect>
+              <p className="mt-1 text-sm text-ink-3">Terisi otomatis dari nomor yang terakhir chat; ubah untuk membagi leads ke nomor lain.</p>
             </div>
             <div className="col-span-2 -mt-1 flex flex-wrap gap-1">
               {[

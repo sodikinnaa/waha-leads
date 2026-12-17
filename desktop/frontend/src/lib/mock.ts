@@ -44,8 +44,13 @@ let leads: Lead[] = names.map((name, i) => {
     next_followup: fu === 99 ? "" : day(fu),
     last_inbound_at: inH ? now - inH * H : 0,
     last_outbound_at: outH ? now - outH * H : 0,
+    wa_server: inH || outH ? "vps1" : "",
+    wa_session: inH || outH ? (i % 3 === 2 ? "nomor2" : "nomor1") : "",
   };
 });
+
+const byAccount = (l: Lead, server: string, session: string) =>
+  !session || (session === "-" ? !l.wa_session : l.wa_session === session && (!server || l.wa_server === server));
 
 const messages: Record<number, Message[]> = {
   1: [
@@ -84,10 +89,11 @@ export const mockApi: Api = {
     loggedIn = false;
   },
   Accounts: () => wait(accounts, 400),
-  Leads: (status, q) =>
+  Leads: (status, q, server, session) =>
     wait(
       leads.filter(
         (l) =>
+          byAccount(l, server, session) &&
           (!status || l.status === status) &&
           (!q || l.name.toLowerCase().includes(q.toLowerCase()) || l.phone.includes(q)),
       ),
@@ -109,14 +115,16 @@ export const mockApi: Api = {
       if (p.status) n.status = p.status;
       if (p.next_followup !== undefined) n.next_followup = p.next_followup;
       if (p.name) n.name = p.name;
+      if (p.wa_session !== undefined) [n.wa_server, n.wa_session] = [p.wa_server ?? "", p.wa_session];
       if (p.note) n.notes = (n.notes ? n.notes + "\n" : "") + `${today}: ${p.note}`;
       return n;
     });
     return wait(leads.find((l) => l.id === id)!);
   },
-  Followups: () =>
+  Followups: (server, session) =>
     wait(
       leads
+        .filter((l) => byAccount(l, server, session))
         .filter((l) => l.next_followup && l.next_followup <= today && l.status !== "deal" && l.status !== "tidak_minat")
         .sort((a, b) => a.next_followup.localeCompare(b.next_followup)),
     ),

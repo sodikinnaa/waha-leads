@@ -43,6 +43,16 @@ func errResult(err error) (*mcp.CallToolResult, error) {
 	return mcp.NewToolResultError(err.Error()), nil
 }
 
+// Filter nomor WA pemegang leads, dipakai list_leads dan list_followups.
+var (
+	accServer  = mcp.WithString("server", mcp.Description("Opsional: server nomor WA pemegang leads."))
+	accSession = mcp.WithString("session", mcp.Description("Opsional: sesi nomor WA pemegang leads (lihat list_accounts). \"-\" = belum dipegang."))
+)
+
+func accountArg(req mcp.CallToolRequest) store.Account {
+	return store.Account{Server: strings.TrimSpace(req.GetString("server", "")), Session: strings.TrimSpace(req.GetString("session", ""))}
+}
+
 var (
 	optServer  = mcp.WithString("server", mcp.Description("Nama server WAHA dari config. Boleh kosong kalau hanya ada satu server."))
 	optSession = func(desc string) mcp.ToolOption {
@@ -55,7 +65,8 @@ func NewServer(a *app.App, admin bool) *server.MCPServer {
 	name := "waha-leads"
 	instr := "Akses WhatsApp (lewat WAHA) dan database leads milik Siap Digital. " +
 		"Membaca boleh langsung. Untuk kirim pesan: panggil send_message tanpa confirm_code, tunjukkan pratinjaunya ke pemilik, " +
-		"dan panggil lagi dengan confirm_code hanya setelah pemilik setuju."
+		"dan panggil lagi dengan confirm_code hanya setelah pemilik setuju. " +
+		"Ada beberapa nomor WhatsApp; tiap leads mencatat nomor yang memegangnya (wa_server/wa_session), jadi follow up sebaiknya dari nomor itu."
 	if admin {
 		name = "waha-leads-admin"
 		instr += " Tools admin (create_session, get_qr, restart_session, stop_session) mengubah nomor yang tersambung; " +
@@ -198,11 +209,12 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 	// 6. send_message
 	s.AddTool(mcp.NewTool("send_message",
 		mcp.WithDescription("Kirim pesan teks WhatsApp, dua langkah. Langkah 1: panggil dengan session, to, text TANPA confirm_code; "+
+			"session boleh kosong kalau tujuan adalah leads yang sudah dipegang satu nomor (wa_session), maka dikirim dari nomor itu. "+
 			"pesan belum terkirim, hasilnya pratinjau dan confirm_code. Tunjukkan pratinjau ke pemilik. "+
 			"Langkah 2: setelah pemilik setuju, panggil lagi dengan confirm_code saja. "+
 			"Ke kontak yang belum pernah membalas ada jeda minimal per nomor (default 1 jam)."),
 		mcp.WithString("server", mcp.Description("Nama server; boleh kosong kalau hanya satu.")),
-		mcp.WithString("session", mcp.Description("Langkah 1: nama sesi pengirim.")),
+		mcp.WithString("session", mcp.Description("Langkah 1: nama sesi pengirim. Kosong = nomor yang memegang leads tujuan.")),
 		mcp.WithString("to", mcp.Description("Langkah 1: nomor tujuan atau chatId.")),
 		mcp.WithString("text", mcp.Description("Langkah 1: isi pesan.")),
 		mcp.WithString("confirm_code", mcp.Description("Langkah 2: kode dari langkah 1, hanya setelah pemilik setuju.")),
@@ -268,7 +280,7 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 			}
 			l, err = a.Store.GetLeadByPhone(ctx, n)
 		case req.GetString("search", "") != "":
-			list, err := a.Store.ListLeads(ctx, "", req.GetString("search", ""), 20)
+			list, err := a.Store.ListLeads(ctx, "", req.GetString("search", ""), store.Account{}, 20)
 			if err != nil {
 				return errResult(err)
 			}
@@ -294,8 +306,10 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 
 	// 9. list_followups
 	s.AddTool(mcp.NewTool("list_followups",
-		mcp.WithDescription("Leads yang jadwal follow up-nya hari ini atau sudah lewat (tanggal WIB), kecuali yang deal atau tidak minat."),
+		mcp.WithDescription("Leads yang jadwal follow up-nya hari ini atau sudah lewat (tanggal WIB), kecuali yang deal atau tidak minat. "+
+			"Tiap leads membawa wa_server/wa_session: nomor WA yang memegangnya. Bisa difilter per nomor."),
 		mcp.WithString("until", mcp.Description("Batas tanggal YYYY-MM-DD, default hari ini.")),
+		accServer, accSession,
 		mcp.WithNumber("limit", mcp.Description("Default 50.")),
 		mcp.WithReadOnlyHintAnnotation(true),
 	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -303,24 +317,61 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 		if until == "" {
 			until = time.Now().In(Jakarta).Format("2006-01-02")
 		}
-		list, err := a.Store.ListFollowups(ctx, until, clamp(req.GetInt("limit", 50), 1, 500))
+		list, err := a.Store.ListFollowups(ctx, until, accountArg(req), clamp(req.GetInt("limit", 50), 1, 500))
 		if err != nil {
 			return errResult(err)
 		}
 		return jsonResult(map[string]any{"until": until, "leads": list})
 	})
 
+	// list_leads
+	s.AddTool(mcp.NewTool("list_leads",
+		mcp.WithDescription("Daftar leads, terbaru diubah dulu. Filter opsional: status, kata kunci nama/nomor, dan nomor WA yang memegang "+
+			"(wa_server/wa_session; session \"-\" = belum dipegang nomor mana pun). Hasilnya juga jumlah leads per nomor WA. "+
+			"Untuk tahu nomor HP dari tiap sesi, pakai list_accounts."),
+		mcp.WithString("status", mcp.Enum(store.Statuses...)),
+		mcp.WithString("search", mcp.Description("Potongan nama atau nomor leads.")),
+		accServer, accSession,
+		mcp.WithNumber("limit", mcp.Description("Default 50, maksimal 500.")),
+		mcp.WithReadOnlyHintAnnotation(true),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		list, err := a.Store.ListLeads(ctx, req.GetString("status", ""), req.GetString("search", ""), accountArg(req),
+			clamp(req.GetInt("limit", 50), 1, 500))
+		if err != nil {
+			return errResult(err)
+		}
+		per, err := a.Store.CountByAccount(ctx)
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonResult(map[string]any{"count": len(list), "leads": list, "per_number": per})
+	})
+
 	// 10. update_lead
 	s.AddTool(mcp.NewTool("update_lead",
-		mcp.WithDescription("Ubah status, catatan, atau tanggal follow up sebuah leads. Status: "+strings.Join(store.Statuses, ", ")+"."),
+		mcp.WithDescription("Ubah status, catatan, tanggal follow up, atau nomor WA yang memegang sebuah leads. Status: "+strings.Join(store.Statuses, ", ")+". "+
+			"Nomor WA juga terisi otomatis dari nomor yang terakhir chat dengan leads; isi wa_session untuk membagi leads ke nomor tertentu."),
 		mcp.WithNumber("id", mcp.Required(), mcp.Description("ID leads.")),
 		mcp.WithString("status", mcp.Enum(store.Statuses...)),
 		mcp.WithString("next_followup", mcp.Description("YYYY-MM-DD, atau string kosong untuk menghapus jadwal.")),
 		mcp.WithString("note", mcp.Description("Catatan baru, ditambahkan di bawah catatan lama dengan tanggal.")),
 		mcp.WithString("name", mcp.Description("Ganti nama leads.")),
+		mcp.WithString("wa_server", mcp.Description("Server nomor WA pemegang; boleh kosong kalau hanya satu server.")),
+		mcp.WithString("wa_session", mcp.Description("Sesi nomor WA pemegang (lihat list_accounts). String \"-\" = kosongkan.")),
 	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		args := req.GetArguments()
 		var u store.LeadUpdate
+		if v, ok := args["wa_session"].(string); ok && v != "" {
+			srv, _ := args["wa_server"].(string)
+			if v == "-" {
+				srv, v = "", ""
+			}
+			acc, err := a.LeadAccount(srv, v)
+			if err != nil {
+				return errResult(err)
+			}
+			u.Account = &acc
+		}
 		if v, ok := args["status"].(string); ok && v != "" {
 			u.Status = &v
 		}
