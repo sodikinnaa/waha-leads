@@ -192,6 +192,53 @@ func Handler(a *app.App) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"until": until, "leads": list})
 	}))
 
+	// Server WAHA
+	mux.Handle("GET /api/servers", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		list, err := a.ListServers(r.Context())
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, list)
+	}))
+	saveServer := func(w http.ResponseWriter, r *http.Request, name string) {
+		var in app.ServerInput
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&in); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body tidak valid"})
+			return
+		}
+		var (
+			info     *app.ServerInfo
+			sessions int
+			err      error
+		)
+		if name == "" {
+			info, sessions, err = a.AddServer(r.Context(), in)
+		} else {
+			info, sessions, err = a.UpdateServer(r.Context(), name, in)
+		}
+		var unreachable *app.ErrUnreachable
+		switch {
+		case errors.As(err, &unreachable):
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error(), "unreachable": true})
+		case err != nil:
+			writeErr(w, err)
+		default:
+			writeJSON(w, http.StatusOK, map[string]any{"server": info, "sessions": sessions})
+		}
+	}
+	mux.Handle("POST /api/servers", adminOnly(func(w http.ResponseWriter, r *http.Request) { saveServer(w, r, "") }))
+	mux.Handle("PUT /api/servers/{name}", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		saveServer(w, r, r.PathValue("name"))
+	}))
+	mux.Handle("DELETE /api/servers/{name}", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		if err := a.DeleteServer(r.Context(), r.PathValue("name")); err != nil {
+			writeErr(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
 	// Sesi WAHA
 	mux.Handle("POST /api/sessions", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Server, Session string }

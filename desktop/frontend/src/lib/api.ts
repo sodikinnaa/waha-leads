@@ -78,6 +78,28 @@ export interface QR {
   data: string;
 }
 
+export interface ServerInfo {
+  name: string;
+  url: string;
+  api_key_hint: string;
+  has_api_key: boolean;
+  created_at: number;
+  webhook: boolean;
+}
+
+export interface ServerInput {
+  name?: string;
+  url: string;
+  /** null/undefined saat ubah = API key lama tetap dipakai */
+  api_key?: string | null;
+  force?: boolean;
+}
+
+export interface ServerSaved {
+  server: ServerInfo;
+  sessions: number;
+}
+
 export interface Api {
   GetSettings(): Promise<Settings>;
   Login(baseUrl: string, username: string, password: string): Promise<{ expiresAt: string }>;
@@ -92,6 +114,10 @@ export interface Api {
   CreateSession(server: string, session: string): Promise<void>;
   QR(server: string, session: string): Promise<QR>;
   SessionAction(server: string, session: string, action: string): Promise<void>;
+  Servers(): Promise<ServerInfo[]>;
+  AddServer(input: ServerInput): Promise<ServerSaved>;
+  UpdateServer(name: string, input: ServerInput): Promise<ServerSaved>;
+  DeleteServer(name: string): Promise<void>;
 }
 
 declare global {
@@ -104,6 +130,7 @@ export const isMock = !window.go?.main?.App;
 export const api: Api = window.go?.main?.App ?? mockApi;
 
 export const SESSION_EXPIRED = "SESSION_EXPIRED";
+export const UNREACHABLE = "UNREACHABLE:";
 
 /** Wails mengirim error Go sebagai string. */
 export function errorText(e: unknown): string {

@@ -17,48 +17,96 @@ import (
 
 	"github.com/sodikinnaa/waha-leads/internal/config"
 	"github.com/sodikinnaa/waha-leads/internal/phone"
+	"github.com/sodikinnaa/waha-leads/internal/secret"
 	"github.com/sodikinnaa/waha-leads/internal/store"
 	"github.com/sodikinnaa/waha-leads/internal/waha"
 )
 
 type App struct {
-	Cfg     *config.Config
-	Store   *store.Store
+	Cfg   *config.Config
+	Store *store.Store
+	Box   *secret.Box
+	now   func() time.Time
+
+	srvMu   sync.RWMutex
 	clients map[string]*waha.Client
-	now     func() time.Time
+	names   []string // urutan sesuai waktu ditambahkan
 
 	mu      sync.Mutex
 	pending map[string]pendingSend
 }
 
-func New(cfg *config.Config, st *store.Store) *App {
-	a := &App{Cfg: cfg, Store: st, clients: map[string]*waha.Client{}, now: time.Now, pending: map[string]pendingSend{}}
+// New membuat App dan memuat server dari database. Server di config.yaml
+// yang belum ada di database dimasukkan dulu (isian awal).
+func New(ctx context.Context, cfg *config.Config, st *store.Store, box *secret.Box) (*App, error) {
+	a := &App{Cfg: cfg, Store: st, Box: box, clients: map[string]*waha.Client{}, now: time.Now, pending: map[string]pendingSend{}}
 	for _, s := range cfg.Servers {
-		a.clients[s.Name] = waha.New(s.URL, s.APIKey)
+		enc, err := box.Encrypt(s.APIKey)
+		if err != nil {
+			return nil, err
+		}
+		err = st.InsertServer(ctx, store.ServerRow{Name: s.Name, URL: s.URL, APIKeyEnc: enc})
+		if err != nil && !errors.Is(err, store.ErrExists) {
+			return nil, err
+		}
 	}
-	return a
+	return a, a.ReloadServers(ctx)
+}
+
+// ReloadServers membaca ulang daftar server dari database.
+func (a *App) ReloadServers(ctx context.Context) error {
+	rows, err := a.Store.ListServers(ctx)
+	if err != nil {
+		return err
+	}
+	clients := make(map[string]*waha.Client, len(rows))
+	names := make([]string, 0, len(rows))
+	for _, r := range rows {
+		key, err := a.Box.Decrypt(r.APIKeyEnc)
+		if err != nil {
+			return fmt.Errorf("server %s: %w", r.Name, err)
+		}
+		clients[r.Name] = waha.New(r.URL, key)
+		names = append(names, r.Name)
+	}
+	a.srvMu.Lock()
+	a.clients, a.names = clients, names
+	a.srvMu.Unlock()
+	return nil
 }
 
 // Client mengembalikan klien WAHA. Nama server boleh kosong kalau hanya ada satu server.
 func (a *App) Client(server string) (string, *waha.Client, error) {
+	a.srvMu.RLock()
+	defer a.srvMu.RUnlock()
+	if len(a.names) == 0 {
+		return "", nil, errors.New("belum ada server WAHA; tambahkan dulu di aplikasi desktop (menu Server WAHA)")
+	}
 	if server == "" {
-		if len(a.Cfg.Servers) == 1 {
-			server = a.Cfg.Servers[0].Name
-		} else {
-			return "", nil, fmt.Errorf("sebutkan server; pilihan: %s", strings.Join(a.ServerNames(), ", "))
+		if len(a.names) != 1 {
+			return "", nil, fmt.Errorf("sebutkan server; pilihan: %s", strings.Join(a.names, ", "))
 		}
+		server = a.names[0]
 	}
 	c, ok := a.clients[server]
 	if !ok {
-		return "", nil, fmt.Errorf("server %q tidak ada; pilihan: %s", server, strings.Join(a.ServerNames(), ", "))
+		return "", nil, fmt.Errorf("server %q tidak ada; pilihan: %s", server, strings.Join(a.names, ", "))
 	}
 	return server, c, nil
 }
 
 func (a *App) ServerNames() []string {
-	out := make([]string, 0, len(a.Cfg.Servers))
-	for _, s := range a.Cfg.Servers {
-		out = append(out, s.Name)
+	a.srvMu.RLock()
+	defer a.srvMu.RUnlock()
+	return append([]string(nil), a.names...)
+}
+
+func (a *App) snapshot() map[string]*waha.Client {
+	a.srvMu.RLock()
+	defer a.srvMu.RUnlock()
+	out := make(map[string]*waha.Client, len(a.clients))
+	for k, v := range a.clients {
+		out[k] = v
 	}
 	return out
 }
@@ -89,7 +137,7 @@ func (a *App) Accounts(ctx context.Context) []Account {
 		wg  sync.WaitGroup
 		out []Account
 	)
-	for name, c := range a.clients {
+	for name, c := range a.snapshot() {
 		wg.Add(1)
 		go func(name string, c *waha.Client) {
 			defer wg.Done()
@@ -155,7 +203,12 @@ func (a *App) FindUnreplied(ctx context.Context, server, session string, after t
 	var out []Unreplied
 	var warnings []string
 	for _, t := range targets {
-		chats, err := a.clients[t.Server].ChatsOverview(ctx, t.Session, perSession)
+		_, c, err := a.Client(t.Server)
+		if err != nil {
+			warnings = append(warnings, err.Error())
+			continue
+		}
+		chats, err := c.ChatsOverview(ctx, t.Session, perSession)
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("%s/%s: %v", t.Server, t.Session, err))
 			continue
@@ -278,7 +331,11 @@ func (a *App) ConfirmSend(ctx context.Context, code string) (*waha.Message, *pen
 			return nil, nil, err
 		}
 	}
-	msg, err := a.clients[p.Server].SendText(ctx, p.Session, p.ChatID, p.Text)
+	_, c, err := a.Client(p.Server)
+	if err != nil {
+		return nil, nil, err
+	}
+	msg, err := c.SendText(ctx, p.Session, p.ChatID, p.Text)
 	if err != nil {
 		return nil, nil, err
 	}

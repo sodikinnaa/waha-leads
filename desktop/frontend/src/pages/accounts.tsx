@@ -1,5 +1,5 @@
 import { Plus, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { SessionStatus } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
@@ -10,7 +10,7 @@ import { formatPhone } from "@/lib/utils";
 
 type Pending = { account: Account; action: "stop" | "logout" };
 
-export function AccountsPage() {
+export function AccountsPage({ onGoServers }: { onGoServers: () => void }) {
   const guard = useGuard();
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [error, setError] = useState("");
@@ -18,10 +18,13 @@ export function AccountsPage() {
   const [confirm, setConfirm] = useState<Pending | null>(null);
   const [adding, setAdding] = useState(false);
   const [qrFor, setQrFor] = useState<Account | null>(null);
+  const [servers, setServers] = useState<string[] | null>(null);
 
   const load = useCallback(async () => {
     try {
-      setAccounts((await guard(api.Accounts())) ?? []);
+      const [acc, srv] = await Promise.all([guard(api.Accounts()), guard(api.Servers())]);
+      setServers((srv ?? []).map((s) => s.name));
+      setAccounts(acc ?? []);
       setError("");
     } catch (e) {
       setError(String(e));
@@ -31,8 +34,6 @@ export function AccountsPage() {
   useEffect(() => {
     load();
   }, [load]);
-
-  const servers = useMemo(() => [...new Set((accounts ?? []).map((a) => a.server))].sort(), [accounts]);
 
   async function act(a: Account, action: string) {
     setBusy(a.server + "/" + a.session);
@@ -60,7 +61,7 @@ export function AccountsPage() {
             <RefreshCw />
             Muat ulang
           </Button>
-          <Button variant="primary" onClick={() => setAdding(true)} disabled={servers.length === 0}>
+          <Button variant="primary" onClick={() => setAdding(true)} disabled={!servers?.length}>
             <Plus />
             Tambah nomor
           </Button>
@@ -142,8 +143,19 @@ export function AccountsPage() {
             )}
           </tbody>
         </table>
-        {accounts && accounts.length === 0 && (
-          <div className="px-4 py-10 text-center text-ink-3">Belum ada nomor. Klik Tambah nomor untuk menyambungkan WhatsApp.</div>
+        {servers && servers.length === 0 ? (
+          <div className="px-4 py-10 text-center text-ink-2">
+            Belum ada server WAHA.{" "}
+            <button className="font-medium text-accent underline underline-offset-2" onClick={onGoServers}>
+              Tambahkan server dulu
+            </button>
+            , baru nomor WhatsApp bisa disambungkan.
+          </div>
+        ) : (
+          accounts &&
+          accounts.length === 0 && (
+            <div className="px-4 py-10 text-center text-ink-3">Belum ada nomor. Klik Tambah nomor untuk menyambungkan WhatsApp.</div>
+          )
         )}
       </div>
 
@@ -177,7 +189,7 @@ export function AccountsPage() {
 
       <AddSessionDialog
         open={adding}
-        servers={servers}
+        servers={servers ?? []}
         onClose={() => setAdding(false)}
         onCreated={(a) => {
           setAdding(false);

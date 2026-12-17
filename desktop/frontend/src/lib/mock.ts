@@ -1,5 +1,5 @@
 // Data contoh untuk mengerjakan tampilan di browser. Semua nama dan nomor fiktif.
-import type { Account, Api, Lead, LeadPatch, Message, Status } from "./api";
+import type { Account, Api, Lead, LeadPatch, Message, ServerInfo, Status } from "./api";
 
 const now = Math.floor(Date.now() / 1000);
 const H = 3600;
@@ -63,7 +63,11 @@ const messages: Record<number, Message[]> = {
 let accounts: Account[] = [
   { server: "vps1", session: "nomor1", status: "WORKING", phone: "6281200000001", push_name: "Siap Digital", error: "" },
   { server: "vps1", session: "nomor2", status: "WORKING", phone: "6281200000002", push_name: "Siap Digital CS", error: "" },
-  { server: "vps2", session: "nomor3", status: "SCAN_QR_CODE", phone: "", push_name: "", error: "" },
+  { server: "vps1", session: "nomor3", status: "SCAN_QR_CODE", phone: "", push_name: "", error: "" },
+];
+
+let servers: ServerInfo[] = [
+  { name: "vps1", url: "http://waha:3000", api_key_hint: "…9f2c", has_api_key: true, created_at: now - 86400 * 3, webhook: true },
 ];
 
 const wait = <T,>(v: T, ms = 150) => new Promise<T>((r) => setTimeout(() => r(structuredClone(v)), ms));
@@ -129,6 +133,29 @@ export const mockApi: Api = {
         ).join("")}</svg>`,
       ),
     }),
+  Servers: () => wait(servers),
+  AddServer: async (inp) => {
+    await wait(null, 700);
+    if (servers.some((s) => s.name === inp.name)) throw `server bernama "${inp.name}" sudah ada`;
+    if (!/^[a-z0-9-]{1,30}$/.test(inp.name ?? "")) throw "nama server hanya huruf kecil, angka, dan tanda -, maksimal 30 karakter";
+    if (inp.url.includes("salah") && !inp.force) throw "UNREACHABLE:server WAHA tidak bisa dihubungi: dial tcp: connection refused";
+    const key = inp.api_key ?? "";
+    const s: ServerInfo = { name: inp.name!, url: inp.url.replace(/\/$/, ""), api_key_hint: key.length >= 8 ? "…" + key.slice(-4) : key ? "…" : "", has_api_key: !!key, created_at: now, webhook: true };
+    servers = [...servers, s];
+    return { server: s, sessions: inp.force ? 0 : 1 };
+  },
+  UpdateServer: async (name, inp) => {
+    await wait(null, 700);
+    if (inp.url.includes("salah") && !inp.force) throw "UNREACHABLE:server WAHA tidak bisa dihubungi: dial tcp: connection refused";
+    servers = servers.map((s) =>
+      s.name !== name ? s : { ...s, url: inp.url, ...(inp.api_key != null ? { api_key_hint: "…" + inp.api_key.slice(-4), has_api_key: !!inp.api_key } : {}) },
+    );
+    return { server: servers.find((s) => s.name === name)!, sessions: 2 };
+  },
+  DeleteServer: async (name) => {
+    servers = servers.filter((s) => s.name !== name);
+    accounts = accounts.filter((a) => a.server !== name);
+  },
   SessionAction: async (server, session, action) => {
     accounts = accounts.map((a) =>
       a.server === server && a.session === session

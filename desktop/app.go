@@ -21,6 +21,9 @@ import (
 // ErrSessionExpired dikirim ke frontend supaya kembali ke halaman login.
 const ErrSessionExpired = "SESSION_EXPIRED"
 
+// ErrUnreachablePrefix menandai error "server WAHA tidak bisa dihubungi".
+const ErrUnreachablePrefix = "UNREACHABLE:"
+
 // App menjembatani tampilan (React) dan API admin backend.
 // Semua request lewat Go, jadi tidak ada urusan CORS dan token tidak
 // tersimpan di JavaScript.
@@ -250,6 +253,49 @@ func (a *App) SessionAction(server, session, action string) error {
 	return a.call(http.MethodPost, "/api/sessions/"+url.PathEscape(server)+"/"+url.PathEscape(session)+"/"+url.PathEscape(action), nil, nil)
 }
 
+// ---- Server WAHA ----
+
+type ServerInfo struct {
+	Name       string `json:"name"`
+	URL        string `json:"url"`
+	APIKeyHint string `json:"api_key_hint"`
+	HasAPIKey  bool   `json:"has_api_key"`
+	CreatedAt  int64  `json:"created_at"`
+	Webhook    bool   `json:"webhook"`
+}
+
+// ServerInput: APIKey nil saat ubah = API key lama dipakai.
+type ServerInput struct {
+	Name   string  `json:"name"`
+	URL    string  `json:"url"`
+	APIKey *string `json:"api_key"`
+	Force  bool    `json:"force"`
+}
+
+type ServerSaved struct {
+	Server   ServerInfo `json:"server"`
+	Sessions int        `json:"sessions"`
+}
+
+func (a *App) Servers() ([]ServerInfo, error) {
+	var out []ServerInfo
+	return out, a.call(http.MethodGet, "/api/servers", nil, &out)
+}
+
+func (a *App) AddServer(in ServerInput) (*ServerSaved, error) {
+	var out ServerSaved
+	return &out, a.call(http.MethodPost, "/api/servers", in, &out)
+}
+
+func (a *App) UpdateServer(name string, in ServerInput) (*ServerSaved, error) {
+	var out ServerSaved
+	return &out, a.call(http.MethodPut, "/api/servers/"+url.PathEscape(name), in, &out)
+}
+
+func (a *App) DeleteServer(name string) error {
+	return a.call(http.MethodDelete, "/api/servers/"+url.PathEscape(name), nil, nil)
+}
+
 // ---- HTTP ----
 
 func (a *App) call(method, path string, body, out any) error {
@@ -292,9 +338,14 @@ func (a *App) request(base, tok, method, path string, body, out any) error {
 	}
 	if resp.StatusCode >= 300 {
 		var e struct {
-			Error string `json:"error"`
+			Error       string `json:"error"`
+			Unreachable bool   `json:"unreachable"`
 		}
 		if json.Unmarshal(raw, &e) == nil && e.Error != "" {
+			if e.Unreachable {
+				// Ditandai supaya tampilan bisa menawarkan "simpan tanpa tes".
+				return errors.New(ErrUnreachablePrefix + e.Error)
+			}
 			return errors.New(e.Error)
 		}
 		return fmt.Errorf("server membalas %d", resp.StatusCode)

@@ -1,14 +1,13 @@
-# Salin jadi config.yaml. Rahasia JANGAN ditulis di sini: taruh di .env.
-
-servers:
-  # Satu entri per server WAHA. Tiap server bisa punya beberapa nomor (sesi).
-  - name: vps1
-    url: http://waha:3000
-    api_key_env: WAHA_KEY_VPS1   # nama env yang berisi API key WAHA server ini
-
-  # - name: vps2
-  #   url: https://waha2.siapdigital.id
-  #   api_key_env: WAHA_KEY_VPS2
+# Salin jadi config.yaml (opsional). Rahasia JANGAN ditulis di sini: taruh di .env.
+#
+# Server WAHA sekarang diatur dari aplikasi desktop (menu Server WAHA) dan
+# disimpan di database dengan API key terenkripsi. Bagian servers di bawah
+# hanya isian awal: dimasukkan ke database sekali, kalau namanya belum ada.
+#
+# servers:
+#   - name: vps1
+#     url: http://waha:3000
+#     api_key_env: WAHA_KEY_VPS1   # nama env yang berisi API key server ini
 
 # Jeda minimal per nomor sebelum chat kontak yang BELUM pernah membalas.
 cold_send_interval: 1h

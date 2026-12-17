@@ -73,6 +73,14 @@ CREATE TABLE IF NOT EXISTS sends (
 );
 CREATE INDEX IF NOT EXISTS sends_cold ON sends(server, session, cold, ts);
 
+CREATE TABLE IF NOT EXISTS servers (
+	name        TEXT PRIMARY KEY,
+	url         TEXT NOT NULL,
+	api_key_enc TEXT NOT NULL DEFAULT '',
+	created_at  INTEGER NOT NULL,
+	updated_at  INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS admin_sessions (
 	token_hash TEXT PRIMARY KEY,
 	expires_at INTEGER NOT NULL
@@ -384,6 +392,78 @@ func (s *Store) LastColdSend(ctx context.Context, server, session string) (time.
 		return time.Time{}, err
 	}
 	return time.Unix(ts.Int64, 0), nil
+}
+
+// ---- Server WAHA ----
+
+// ServerRow adalah baris tabel servers. APIKeyEnc sudah terenkripsi.
+type ServerRow struct {
+	Name      string
+	URL       string
+	APIKeyEnc string
+	CreatedAt int64
+}
+
+var ErrExists = errors.New("sudah ada")
+
+func (s *Store) ListServers(ctx context.Context) ([]ServerRow, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT name, url, api_key_enc, created_at FROM servers ORDER BY created_at, name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ServerRow
+	for rows.Next() {
+		var r ServerRow
+		if err := rows.Scan(&r.Name, &r.URL, &r.APIKeyEnc, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) InsertServer(ctx context.Context, r ServerRow) error {
+	now := time.Now().Unix()
+	res, err := s.db.ExecContext(ctx, `INSERT INTO servers (name, url, api_key_enc, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?) ON CONFLICT(name) DO NOTHING`, r.Name, r.URL, r.APIKeyEnc, now, now)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrExists
+	}
+	return nil
+}
+
+// UpdateServer mengganti alamat dan/atau API key. apiKeyEnc nil = API key tidak diubah.
+func (s *Store) UpdateServer(ctx context.Context, name, url string, apiKeyEnc *string) error {
+	var res sql.Result
+	var err error
+	if apiKeyEnc == nil {
+		res, err = s.db.ExecContext(ctx, `UPDATE servers SET url=?, updated_at=? WHERE name=?`, url, time.Now().Unix(), name)
+	} else {
+		res, err = s.db.ExecContext(ctx, `UPDATE servers SET url=?, api_key_enc=?, updated_at=? WHERE name=?`,
+			url, *apiKeyEnc, time.Now().Unix(), name)
+	}
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) DeleteServer(ctx context.Context, name string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM servers WHERE name=?`, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // ---- Login admin ----

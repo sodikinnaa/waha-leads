@@ -15,6 +15,7 @@ import (
 	"github.com/sodikinnaa/waha-leads/internal/app"
 	"github.com/sodikinnaa/waha-leads/internal/config"
 	"github.com/sodikinnaa/waha-leads/internal/httpapi"
+	"github.com/sodikinnaa/waha-leads/internal/secret"
 	"github.com/sodikinnaa/waha-leads/internal/store"
 )
 
@@ -32,7 +33,17 @@ func main() {
 	}
 	defer st.Close()
 
-	a := app.New(cfg, st)
+	box, err := secret.New(cfg.EncryptionKey)
+	if err != nil {
+		log.Fatal(err)
+	}
+	a, err := app.New(context.Background(), cfg, st, box)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if len(a.ServerNames()) == 0 {
+		log.Print("Belum ada server WAHA. Tambahkan dari aplikasi desktop, menu Server WAHA.")
+	}
 	if cfg.PublicURL == "" {
 		log.Print("PERINGATAN: PUBLIC_URL kosong; sesi baru tidak dipasangi webhook")
 	}
@@ -43,7 +54,7 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {
-		log.Printf("waha-leads jalan di %s (%d server WAHA)", cfg.ListenAddr, len(cfg.Servers))
+		log.Printf("waha-leads jalan di %s (%d server WAHA)", cfg.ListenAddr, len(a.ServerNames()))
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatal(err)
 		}

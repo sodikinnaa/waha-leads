@@ -39,11 +39,15 @@ Status leads: `belum_dichat`, `sudah_dichat`, `membalas`, `minat`, `tidak_minat`
 cp config.example.yaml config.yaml
 cp .env.example .env
 go run ./cmd/hashpw          # isi hasilnya ke ADMIN_PASSWORD_HASH
-openssl rand -hex 32         # untuk MCP_TOKEN, MCP_ADMIN_TOKEN, WEBHOOK_SECRET, WAHA_KEY_VPS1
+openssl rand -hex 32         # untuk MCP_TOKEN, MCP_ADMIN_TOKEN, WEBHOOK_SECRET, ENCRYPTION_KEY, WAHA_KEY_VPS1
 docker compose up -d --build
 ```
 
-Lalu pasang HTTPS di depan port 8080 dan isi `PUBLIC_URL`. Sambungkan Claude ke `https://<PUBLIC_URL>/mcp` sebagai connector dengan header `Authorization: Bearer <MCP_TOKEN>`.
+Lalu pasang HTTPS di depan port 8080 dan isi `PUBLIC_URL`.
+
+Setelah itu buka aplikasi desktop, login, dan tambahkan server WAHA di menu **Server WAHA** (untuk docker-compose ini alamatnya `http://waha:3000`, API key-nya isi `WAHA_KEY_VPS1`). Koneksinya dites dulu sebelum disimpan. Server bisa lebih dari satu dan bisa ditambah kapan saja tanpa restart. API key disimpan terenkripsi (AES-256-GCM dengan `ENCRYPTION_KEY`) dan tidak pernah dikirim balik ke aplikasi, hanya 4 karakter terakhirnya.
+
+Sambungkan Claude ke `https://<PUBLIC_URL>/mcp` sebagai connector dengan header `Authorization: Bearer <MCP_TOKEN>`.
 
 Untuk nomor yang sudah ada di WAHA sebelum sistem ini, pasang webhook manual ke:
 
@@ -57,6 +61,7 @@ dengan event `message.any`.
 
 - `POST /api/admin/login` `{"username","password"}` → `{"token","expires_at"}`
 - `POST /api/admin/logout`
+- `GET /api/servers`, `POST /api/servers` `{"name","url","api_key","force"}`, `PUT /api/servers/{name}` `{"url","api_key"?,"force"}`, `DELETE /api/servers/{name}`
 - `GET /api/accounts`
 - `GET /api/leads?status=&q=`, `GET /api/leads/counts`, `GET /api/leads/{id}`
 - `PATCH /api/leads/{id}` `{"status","next_followup","note","name"}`
@@ -85,7 +90,7 @@ Semua endpoint WAHA ada di `internal/waha/client.go`. Ditulis dari pengetahuan u
 go test ./...
 ```
 
-Tes memakai WAHA palsu dan menguji: token harian tidak bisa membuka admin, login admin, alur kirim dua langkah, jeda kontak dingin, find_unreplied, impor CSV, webhook, dan follow up.
+Tes memakai WAHA palsu dan menguji: token harian tidak bisa membuka admin, login admin, alur kirim dua langkah, jeda kontak dingin, find_unreplied, impor CSV, webhook, follow up, API admin, tambah/ubah/hapus server dengan tes koneksi, dan enkripsi API key di database.
 
 ## Aplikasi desktop
 

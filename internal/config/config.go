@@ -1,7 +1,9 @@
 // Package config memuat daftar server WAHA dan pengaturan aplikasi.
 //
-// Daftar server ada di file YAML (config.yaml). Rahasia (API key, token,
-// password admin) TIDAK ditulis di YAML, tapi di environment variable (.env).
+// Server WAHA diatur dari aplikasi desktop dan disimpan di database. Daftar
+// servers di config.yaml opsional: hanya dipakai sekali untuk mengisi database
+// kalau nama servernya belum ada. Rahasia (token, password admin, kunci
+// enkripsi) ada di environment variable (.env), bukan di YAML.
 package config
 
 import (
@@ -14,7 +16,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Server adalah satu instance WAHA.
+// Server adalah satu instance WAHA (dari YAML, untuk isian awal).
 type Server struct {
 	Name      string `yaml:"name"`
 	URL       string `yaml:"url"`
@@ -43,6 +45,7 @@ type Config struct {
 	AdminUsername     string
 	AdminPasswordHash string
 	WebhookSecret     string
+	EncryptionKey     string
 }
 
 // Duration membaca "1h", "30m" dari YAML.
@@ -60,7 +63,7 @@ func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
 // Load membaca file YAML dan environment variable.
 func Load(path string) (*Config, error) {
 	b, err := os.ReadFile(path)
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("baca config: %w", err)
 	}
 	cfg := &Config{}
@@ -85,10 +88,8 @@ func Load(path string) (*Config, error) {
 	cfg.AdminUsername = envOr("ADMIN_USERNAME", "admin")
 	cfg.AdminPasswordHash = os.Getenv("ADMIN_PASSWORD_HASH")
 	cfg.WebhookSecret = os.Getenv("WEBHOOK_SECRET")
+	cfg.EncryptionKey = os.Getenv("ENCRYPTION_KEY")
 
-	if len(cfg.Servers) == 0 {
-		return nil, fmt.Errorf("config: belum ada server WAHA")
-	}
 	seen := map[string]bool{}
 	for i := range cfg.Servers {
 		s := &cfg.Servers[i]
@@ -117,6 +118,7 @@ func Load(path string) (*Config, error) {
 		"MCP_ADMIN_TOKEN":     cfg.MCPAdminToken,
 		"ADMIN_PASSWORD_HASH": cfg.AdminPasswordHash,
 		"WEBHOOK_SECRET":      cfg.WebhookSecret,
+		"ENCRYPTION_KEY":      cfg.EncryptionKey,
 	} {
 		if v == "" {
 			missing = append(missing, k)

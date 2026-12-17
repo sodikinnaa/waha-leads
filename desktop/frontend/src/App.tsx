@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, isMock } from "@/lib/api";
 import { SessionContext } from "@/lib/session";
 import { cn } from "@/lib/utils";
@@ -6,20 +6,41 @@ import { AccountsPage } from "@/pages/accounts";
 import { FollowupsPage } from "@/pages/followups";
 import { LeadsPage } from "@/pages/leads";
 import { LoginPage } from "@/pages/login";
+import { ServersPage } from "@/pages/servers";
 
-type Page = "followups" | "leads" | "accounts";
+type Page = "followups" | "leads" | "accounts" | "servers";
 
 export default function App() {
   const [authed, setAuthed] = useState(false);
   const [notice, setNotice] = useState("");
   const [page, setPage] = useState<Page>("followups");
   const [followCount, setFollowCount] = useState<number | null>(null);
+  const [serverCount, setServerCount] = useState<number | null>(null);
 
   const expire = useCallback(() => {
     setAuthed(false);
     setNotice("Sesi login habis, silakan masuk lagi.");
   }, []);
   const session = useMemo(() => ({ expire }), [expire]);
+
+  const refreshServers = useCallback(() => {
+    api
+      .Servers()
+      .then((list) => setServerCount(list?.length ?? 0))
+      .catch(() => {});
+  }, []);
+
+  // Setelah login: kalau belum ada server WAHA, langsung ke halaman Server.
+  useEffect(() => {
+    if (!authed) return;
+    api
+      .Servers()
+      .then((list) => {
+        setServerCount(list?.length ?? 0);
+        if (!list?.length) setPage("servers");
+      })
+      .catch(() => {});
+  }, [authed]);
 
   if (!authed) {
     return (
@@ -48,16 +69,18 @@ export default function App() {
             <div className="text-ink-3">Admin leads</div>
           </div>
           <nav className="space-y-0.5">
-            {nav.map((n) => (
+            {[...nav, { id: "servers" as Page, label: "Server WAHA", badge: null }].map((n) => (
               <button
                 key={n.id}
                 onClick={() => setPage(n.id)}
                 className={cn(
                   "flex w-full items-center rounded-[5px] px-2 py-1.5 text-left",
+                  n.id === "servers" && "!mt-5",
                   page === n.id ? "bg-surface font-medium text-ink shadow-[0_0_0_1px_var(--color-line)]" : "text-ink-2 hover:bg-black/[0.04]",
                 )}
               >
                 {n.label}
+                {n.id === "servers" && serverCount === 0 && <span className="ml-auto size-[7px] rounded-full bg-warn" title="Belum ada server" />}
                 {n.badge ? (
                   <span className="tabular ml-auto rounded-[4px] bg-accent px-1.5 text-sm font-medium text-white">{n.badge}</span>
                 ) : null}
@@ -81,7 +104,8 @@ export default function App() {
         <main className="min-w-0 flex-1 bg-surface">
           {page === "followups" && <FollowupsPage onCount={setFollowCount} />}
           {page === "leads" && <LeadsPage />}
-          {page === "accounts" && <AccountsPage />}
+          {page === "accounts" && <AccountsPage onGoServers={() => setPage("servers")} />}
+          {page === "servers" && <ServersPage onChanged={refreshServers} />}
         </main>
       </div>
     </SessionContext.Provider>

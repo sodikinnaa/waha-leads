@@ -19,6 +19,7 @@ import (
 	"github.com/sodikinnaa/waha-leads/internal/app"
 	"github.com/sodikinnaa/waha-leads/internal/config"
 	"github.com/sodikinnaa/waha-leads/internal/mcptools"
+	"github.com/sodikinnaa/waha-leads/internal/secret"
 	"github.com/sodikinnaa/waha-leads/internal/store"
 )
 
@@ -97,9 +98,10 @@ func (f *fakeWAHA) handler(t *testing.T) http.Handler {
 }
 
 type env struct {
-	srv  *httptest.Server
-	waha *fakeWAHA
-	app  *app.App
+	srv     *httptest.Server
+	waha    *fakeWAHA
+	app     *app.App
+	wahaURL string
 }
 
 func setup(t *testing.T) *env {
@@ -126,10 +128,17 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	a := app.New(cfg, st)
+	box, err := secret.New("kunci-enkripsi-tes-minimal-32-karakter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := app.New(context.Background(), cfg, st, box)
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(Handler(a))
 	t.Cleanup(srv.Close)
-	return &env{srv: srv, waha: fw, app: a}
+	return &env{srv: srv, waha: fw, app: a, wahaURL: ws.URL}
 }
 
 // callTool memanggil tool MCP lewat HTTP (JSON-RPC, stateless).
@@ -473,3 +482,138 @@ func TestAdminAPI(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func adminLogin(t *testing.T, e *env) func(method, path string, body any, out any) int {
+	t.Helper()
+	b, _ := json.Marshal(map[string]string{"username": "admin", "password": "rahasia-admin-123"})
+	resp, err := http.Post(e.srv.URL+"/api/admin/login", "application/json", bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lo struct{ Token string }
+	json.NewDecoder(resp.Body).Decode(&lo)
+	resp.Body.Close()
+	return func(method, path string, body any, out any) int {
+		t.Helper()
+		var rdr io.Reader
+		if body != nil {
+			bb, _ := json.Marshal(body)
+			rdr = bytes.NewReader(bb)
+		}
+		req, _ := http.NewRequest(method, e.srv.URL+path, rdr)
+		req.Header.Set("Authorization", "Bearer "+lo.Token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if out != nil {
+			json.NewDecoder(resp.Body).Decode(out)
+		}
+		return resp.StatusCode
+	}
+}
+
+func TestServersAPI(t *testing.T) {
+	e := setup(t)
+	call := adminLogin(t, e)
+
+	// Server dari config.yaml masuk ke database sebagai isian awal.
+	var list []app.ServerInfo
+	call("GET", "/api/servers", nil, &list)
+	if len(list) != 1 || list[0].Name != "vps1" || list[0].APIKeyHint != "…waha" {
+		t.Fatalf("daftar server awal: %+v", list)
+	}
+	raw, _ := json.Marshal(list)
+	if strings.Contains(string(raw), "kunci-waha") {
+		t.Fatal("API key utuh tidak boleh dikirim ke dashboard")
+	}
+
+	key := "kunci-waha"
+	wrong := "kunci-salah"
+	// API key salah: ditolak, dengan tanda unreachable.
+	var res map[string]any
+	if code := call("POST", "/api/servers", map[string]any{"name": "vps2", "url": e.wahaURL, "api_key": wrong}, &res); code != 422 || res["unreachable"] != true {
+		t.Fatalf("key salah harus 422: %d %v", code, res)
+	}
+	// Alamat tidak bisa dihubungi tapi dipaksa simpan.
+	if code := call("POST", "/api/servers", map[string]any{"name": "vps3", "url": "http://127.0.0.1:1", "api_key": key, "force": true}, nil); code != 200 {
+		t.Fatalf("force simpan: %d", code)
+	}
+	// Nama dan alamat tidak valid.
+	if code := call("POST", "/api/servers", map[string]any{"name": "VPS 2", "url": e.wahaURL}, nil); code != 400 {
+		t.Fatalf("nama aneh harus 400: %d", code)
+	}
+	if code := call("POST", "/api/servers", map[string]any{"name": "vps4", "url": e.wahaURL + "/api"}, nil); code != 400 {
+		t.Fatalf("alamat dengan path harus 400: %d", code)
+	}
+	// Tambah yang benar, lalu nama dobel ditolak.
+	var ok struct {
+		Server   app.ServerInfo
+		Sessions int
+	}
+	if code := call("POST", "/api/servers", map[string]any{"name": "vps2", "url": e.wahaURL + "/", "api_key": key}, &ok); code != 200 || ok.Sessions != 1 {
+		t.Fatalf("tambah server: %d %+v", code, ok)
+	}
+	if code := call("POST", "/api/servers", map[string]any{"name": "vps2", "url": e.wahaURL, "api_key": key}, nil); code != 400 {
+		t.Fatalf("nama dobel harus 400: %d", code)
+	}
+	// Server baru langsung bisa dipakai tanpa restart.
+	var accounts []app.Account
+	call("GET", "/api/accounts", nil, &accounts)
+	found := 0
+	for _, acc := range accounts {
+		if acc.Server == "vps2" && acc.Session == "nomor1" {
+			found++
+		}
+	}
+	if found != 1 {
+		t.Fatalf("server baru belum terbaca: %+v", accounts)
+	}
+	// Ubah alamat vps3 ke WAHA yang benar tanpa mengganti API key.
+	if code := call("PUT", "/api/servers/vps3", map[string]any{"url": e.wahaURL}, &ok); code != 200 || ok.Sessions != 1 {
+		t.Fatalf("ubah server tanpa ganti key: %d %+v", code, ok)
+	}
+	// Ganti API key ke yang salah: ditolak, data lama tetap.
+	if code := call("PUT", "/api/servers/vps3", map[string]any{"url": e.wahaURL, "api_key": wrong}, nil); code != 422 {
+		t.Fatalf("ganti key salah harus 422: %d", code)
+	}
+	// Hapus.
+	if code := call("DELETE", "/api/servers/vps3", nil, nil); code != 204 {
+		t.Fatalf("hapus: %d", code)
+	}
+	if code := call("DELETE", "/api/servers/vps3", nil, nil); code != 404 {
+		t.Fatalf("hapus dua kali harus 404: %d", code)
+	}
+	call("GET", "/api/servers", nil, &list)
+	if len(list) != 2 {
+		t.Fatalf("sisa server: %+v", list)
+	}
+	// Dengan dua server, MCP minta nama server disebut.
+	_, out := e.callTool(t, "/mcp", "token-harian", "list_chats", map[string]any{"session": "nomor1"})
+	if text, isErr := resultText(t, out); !isErr || !strings.Contains(text, "sebutkan server") {
+		t.Fatalf("harus minta nama server: %s", text)
+	}
+	// Semua server dihapus: pesan jelas.
+	call("DELETE", "/api/servers/vps1", nil, nil)
+	call("DELETE", "/api/servers/vps2", nil, nil)
+	_, out = e.callTool(t, "/mcp", "token-harian", "list_chats", map[string]any{"session": "nomor1"})
+	if text, _ := resultText(t, out); !strings.Contains(text, "belum ada server") {
+		t.Fatalf("pesan tanpa server: %s", text)
+	}
+}
+
+func TestEncryptionAtRest(t *testing.T) {
+	e := setup(t)
+	rows, err := e.app.Store.ListServers(context.Background())
+	if err != nil || len(rows) != 1 {
+		t.Fatal(err)
+	}
+	if strings.Contains(rows[0].APIKeyEnc, "kunci-waha") || rows[0].APIKeyEnc == "" {
+		t.Fatalf("API key harus terenkripsi di database: %q", rows[0].APIKeyEnc)
+	}
+	other, _ := secret.New("kunci-lain-yang-juga-minimal-32-karakter")
+	if _, err := other.Decrypt(rows[0].APIKeyEnc); err == nil {
+		t.Fatal("kunci enkripsi lain tidak boleh bisa membuka")
+	}
+}
