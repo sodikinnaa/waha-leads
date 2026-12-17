@@ -32,6 +32,8 @@ Harian:
 
 Admin: `create_session` (buat nomor baru + QR), `get_qr`, `restart_session`, `set_webhook` dan `stop_session` (keduanya wajib `confirm=true`).
 
+**Connector claude.ai.** Connector claude.ai (Settings → Connectors) tidak bisa mengirim header `Authorization`, jadi tersedia URL dengan token di path: `/mcp/k/<MCP_TOKEN>` dan `/mcp/admin/k/<MCP_ADMIN_TOKEN>` (token salah = 404). URL lengkapnya ada di halaman Akses MCP. Perlakukan URL ini seperti password.
+
 **`list_leads` ringkas.** Default berisi kolom ringkas (id, nama, nomor, label, status, wa_check, pemegang, ada_pesan, follow_up), 100 baris per halaman (maks 500) dengan `total` dan `next_offset`; `detail=true` untuk semua kolom (maks 100). Setelah tools berubah (rilis baru), klien MCP perlu menyambung ulang supaya daftar tools-nya diperbarui.
 
 **Label & pesan per leads dari CSV.** Impor CSV mengenali kolom `nama`, `nomor` (wajib), `label` (atau `kategori`: bimbel, laundry, ...), `alamat`, `sumber`, `pesan` (teks pesan auto kirim, boleh `{nama}` dst.), dan `template` (nama template tersimpan, dipakai kalau `pesan` kosong). Pesan disimpan di baris leads yang sama dan itulah yang dikirim rotator. Nomor yang sudah ada tidak ditimpa; hanya label dan pesan yang masih kosong yang diisi. Label bisa diubah di panel leads, difilter di tabel (`GET /api/leads?label=`, `"-"` = belum berlabel), dihitung per label (`GET /api/leads/labels`), dan dipakai untuk isi pesan massal. MCP: `list_leads` (`label`, `per_label`), `update_lead` (`label`, `draft`), `import_leads` (kolom yang sama), `set_lead_draft` (`label`).

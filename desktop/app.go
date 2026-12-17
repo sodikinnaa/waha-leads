@@ -400,9 +400,10 @@ func (a *App) CheckNumbers(input map[string]any) (any, error) {
 // ---- Akses MCP ----
 
 type McpEndpoint struct {
-	Kind  string `json:"kind"`
-	URL   string `json:"url"`
-	Token string `json:"token"`
+	Kind         string `json:"kind"`
+	URL          string `json:"url"`
+	Token        string `json:"token"`
+	ConnectorURL string `json:"connector_url,omitempty"`
 }
 
 type McpInfo struct {
