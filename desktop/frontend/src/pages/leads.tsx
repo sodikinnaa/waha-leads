@@ -5,6 +5,7 @@ import { LeadsTable } from "@/components/leads-table";
 import { Button } from "@/components/ui/button";
 import { Input, NativeSelect } from "@/components/ui/input";
 import { api, STATUSES, WA_CHECKS, type ImportResult, type Lead } from "@/lib/api";
+import { LabelFilterSelect, useLabels } from "@/lib/labels";
 import { ALL, AccountFilterSelect, accountLabel, useAccounts } from "@/lib/accounts";
 import { useGuard } from "@/lib/session";
 import { cn } from "@/lib/utils";
@@ -13,6 +14,8 @@ export function LeadsPage() {
   const guard = useGuard();
   const [status, setStatus] = useState("");
   const [waCheck, setWaCheck] = useState("");
+  const [label, setLabel] = useState("");
+  const { labels, reload: reloadLabels } = useLabels();
   const [q, setQ] = useState("");
   const [acc, setAcc] = useState(ALL);
   const accounts = useAccounts();
@@ -25,14 +28,14 @@ export function LeadsPage() {
 
   const load = useCallback(async () => {
     try {
-      const [l, c] = await Promise.all([guard(api.Leads(status, q.trim(), acc.server, acc.session, waCheck)), guard(api.Counts())]);
+      const [l, c] = await Promise.all([guard(api.Leads(status, q.trim(), acc.server, acc.session, waCheck, label)), guard(api.Counts())]);
       setLeads(l ?? []);
       setCounts(c ?? {});
       setError("");
     } catch (e) {
       setError(String(e));
     }
-  }, [guard, status, q, acc, waCheck]);
+  }, [guard, status, q, acc, waCheck, label]);
 
   useEffect(() => {
     const t = setTimeout(load, q ? 250 : 0);
@@ -48,6 +51,7 @@ export function LeadsPage() {
       if (r) {
         setImported(r);
         load();
+        reloadLabels();
       }
     } catch (e) {
       setError(String(e));
@@ -63,6 +67,7 @@ export function LeadsPage() {
           <h1 className="text-xl font-semibold">Leads</h1>
           <span className="tabular text-ink-3">{total} total</span>
           <div className="ml-auto flex items-center gap-2">
+            <LabelFilterSelect className="w-40" labels={labels} value={label} onChange={setLabel} />
             <NativeSelect aria-label="Filter status nomor WA" className="w-40" value={waCheck} onChange={(e) => setWaCheck(e.target.value)}>
               {WA_CHECKS.map((c) => (
                 <option key={c.value} value={c.value}>
@@ -75,7 +80,11 @@ export function LeadsPage() {
               <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-ink-3" />
               <Input className="pl-7" placeholder="Cari nama atau nomor" value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
-            <Button onClick={importCSV} disabled={importing}>
+            <Button
+              onClick={importCSV}
+              disabled={importing}
+              title="Kolom CSV: nama, nomor (wajib), label, alamat, sumber, pesan (boleh {nama}, {kategori}), template (nama template tersimpan)"
+            >
               <Upload />
               {importing ? "Mengimpor…" : "Impor CSV"}
             </Button>
@@ -105,7 +114,7 @@ export function LeadsPage() {
           <div className="flex items-start gap-3 border-b border-line bg-accent-soft px-4 py-2">
             <div className="flex-1">
               <span className="font-medium">{imported.fileName}:</span> {imported.inserted} leads baru masuk,{" "}
-              {imported.duplicates} nomor sudah ada.
+              {imported.duplicates} nomor sudah ada{imported.updated ? ` (${imported.updated} di antaranya diisi label/pesan yang kosong)` : ""}.
               {imported.invalid?.length > 0 && (
                 <span className="text-warn">
                   {" "}
@@ -121,7 +130,7 @@ export function LeadsPage() {
         )}
         {error && <div className="border-b border-line bg-danger-soft px-4 py-2 text-danger">{error}</div>}
 
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-auto">
           <LeadsTable
             leads={leads}
             selectedId={selected}
@@ -139,6 +148,7 @@ export function LeadsPage() {
           onClose={() => setSelected(undefined)}
           onChanged={(l) => {
             setLeads((ls) => ls.map((x) => (x.id === l.id ? l : x)));
+            reloadLabels();
             guard(api.Counts()).then(setCounts).catch(() => {});
           }}
         />

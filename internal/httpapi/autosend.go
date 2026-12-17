@@ -68,12 +68,13 @@ func registerAutoSend(mux *http.ServeMux, a *app.App, adminOnly func(http.Handle
 			Server     string  `json:"server"`
 			Session    string  `json:"session"`
 			OnlyEmpty  bool    `json:"only_empty"`
+			Label      string  `json:"label"`
 		}
 		if !decode(w, r, &in) {
 			return
 		}
 		n, err := a.ApplyDrafts(r.Context(), in.TemplateID, in.Text, store.DraftTarget{
-			IDs: in.LeadIDs, Account: store.Account{Server: strings.TrimSpace(in.Server), Session: strings.TrimSpace(in.Session)}, OnlyEmpty: in.OnlyEmpty,
+			IDs: in.LeadIDs, Account: store.Account{Server: strings.TrimSpace(in.Server), Session: strings.TrimSpace(in.Session)}, OnlyEmpty: in.OnlyEmpty, Label: in.Label,
 		})
 		if err != nil {
 			writeErr(w, err)

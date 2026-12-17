@@ -190,6 +190,8 @@ type Lead struct {
 	// "invalid" tidak terdaftar.
 	WACheck     string `json:"wa_check,omitempty"`
 	WACheckedAt int64  `json:"wa_checked_at,omitempty"`
+	// TemplateName: hanya saat impor CSV (kolom template); diubah jadi Draft.
+	TemplateName string `json:"-"`
 }
 
 const leadCols = `id, phone, name, category, address, source, status, notes, next_followup, last_inbound_at, last_outbound_at, wa_server, wa_session, draft, auto_error, wa_check, wa_checked_at`
@@ -207,9 +209,13 @@ func scanLead(r interface{ Scan(...any) error }) (*Lead, error) {
 type ImportResult struct {
 	Inserted   int `json:"inserted"`
 	Duplicates int `json:"duplicates"`
+	// Updated: nomor yang sudah ada dan diisi label/pesan yang tadinya kosong.
+	Updated int `json:"updated"`
 }
 
-// ImportLeads memasukkan leads baru; nomor yang sudah ada dilewati.
+// ImportLeads memasukkan leads baru. Nomor yang sudah ada tidak ditimpa, tapi
+// label (kategori) yang kosong diisi, dan pesan auto kirim diisi kalau masih
+// kosong dan leads itu masih calon leads.
 func (s *Store) ImportLeads(ctx context.Context, leads []Lead) (ImportResult, error) {
 	var res ImportResult
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -219,16 +225,31 @@ func (s *Store) ImportLeads(ctx context.Context, leads []Lead) (ImportResult, er
 	defer tx.Rollback()
 	now := time.Now().Unix()
 	for _, l := range leads {
-		r, err := tx.ExecContext(ctx, `INSERT INTO leads (phone, name, category, address, source, status, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, 'belum_dichat', ?, ?) ON CONFLICT(phone) DO NOTHING`,
-			l.Phone, l.Name, l.Category, l.Address, l.Source, now, now)
+		r, err := tx.ExecContext(ctx, `INSERT INTO leads (phone, name, category, address, source, status, draft, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, 'belum_dichat', ?, ?, ?) ON CONFLICT(phone) DO NOTHING`,
+			l.Phone, l.Name, l.Category, l.Address, l.Source, l.Draft, now, now)
 		if err != nil {
 			return res, err
 		}
 		if n, _ := r.RowsAffected(); n > 0 {
 			res.Inserted++
-		} else {
-			res.Duplicates++
+			continue
+		}
+		res.Duplicates++
+		if l.Category == "" && l.Draft == "" {
+			continue
+		}
+		r, err = tx.ExecContext(ctx, `UPDATE leads SET
+			category = CASE WHEN category = '' THEN ? ELSE category END,
+			draft = CASE WHEN draft = '' AND `+queueable+` THEN ? ELSE draft END,
+			updated_at = ?
+			WHERE phone = ? AND ((category = '' AND ? != '') OR (draft = '' AND ? != '' AND `+queueable+`))`,
+			l.Category, l.Draft, now, l.Phone, l.Category, l.Draft)
+		if err != nil {
+			return res, err
+		}
+		if n, _ := r.RowsAffected(); n > 0 {
+			res.Updated++
 		}
 	}
 	return res, tx.Commit()
@@ -249,6 +270,8 @@ type LeadUpdate struct {
 	AppendNote   *string
 	NextFollowup *string
 	Name         *string
+	// Category: label leads (bimbel, laundry, ...).
+	Category *string
 	// Account mengganti nomor WA yang memegang leads; [2]string{"",""} mengosongkan.
 	Account *[2]string
 	// Draft mengganti pesan auto kirim (kosong = hapus dari antrian).
@@ -288,6 +311,9 @@ func (s *Store) UpdateLead(ctx context.Context, id int64, u LeadUpdate) (*Lead, 
 	if u.Name != nil {
 		l.Name = *u.Name
 	}
+	if u.Category != nil {
+		l.Category = strings.TrimSpace(*u.Category)
+	}
 	if u.Account != nil {
 		l.WAServer, l.WASession = strings.TrimSpace(u.Account[0]), strings.TrimSpace(u.Account[1])
 		if (l.WAServer == "") != (l.WASession == "") {
@@ -301,8 +327,8 @@ func (s *Store) UpdateLead(ctx context.Context, id int64, u LeadUpdate) (*Lead, 
 		}
 		l.Draft, l.AutoError = d, ""
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE leads SET status=?, notes=?, next_followup=?, name=?, wa_server=?, wa_session=?, draft=?, auto_error=?, updated_at=? WHERE id=?`,
-		l.Status, l.Notes, l.NextFollowup, l.Name, l.WAServer, l.WASession, l.Draft, l.AutoError, time.Now().Unix(), id)
+	_, err = s.db.ExecContext(ctx, `UPDATE leads SET status=?, notes=?, next_followup=?, name=?, category=?, wa_server=?, wa_session=?, draft=?, auto_error=?, updated_at=? WHERE id=?`,
+		l.Status, l.Notes, l.NextFollowup, l.Name, l.Category, l.WAServer, l.WASession, l.Draft, l.AutoError, time.Now().Unix(), id)
 	return l, err
 }
 
@@ -335,25 +361,47 @@ func (s *Store) ListFollowups(ctx context.Context, until string, acc Account, li
 }
 
 // ListLeads dengan filter status, kata kunci nama/nomor, dan nomor WA.
-// waCheck: "" semua, "ok" terdaftar di WA, "invalid" tidak terdaftar, "none" belum dicek.
-func (s *Store) ListLeads(ctx context.Context, status, q string, acc Account, waCheck string, limit int) ([]Lead, error) {
+// LeadFilter: kosong = tidak difilter.
+type LeadFilter struct {
+	Status  string
+	Q       string // potongan nama/nomor
+	Account Account
+	// WACheck: "ok" terdaftar di WA, "invalid" tidak terdaftar, "none" belum dicek.
+	WACheck string
+	// Label (kategori), tanpa beda huruf besar/kecil. "-" = belum berlabel.
+	Label string
+}
+
+func (f LeadFilter) where() ([]string, []any) {
 	where, args := []string{"1=1"}, []any{}
-	if status != "" {
+	if f.Status != "" {
 		where = append(where, "status = ?")
-		args = append(args, status)
+		args = append(args, f.Status)
 	}
-	switch waCheck {
+	switch f.WACheck {
 	case "ok", "invalid":
 		where = append(where, "wa_check = ?")
-		args = append(args, waCheck)
+		args = append(args, f.WACheck)
 	case "none":
 		where = append(where, "wa_check = ''")
 	}
-	if q != "" {
-		where = append(where, "(name LIKE ? OR phone LIKE ?)")
-		args = append(args, "%"+q+"%", "%"+q+"%")
+	switch l := strings.TrimSpace(f.Label); l {
+	case "":
+	case "-":
+		where = append(where, "category = ''")
+	default:
+		where = append(where, "category = ? COLLATE NOCASE")
+		args = append(args, l)
 	}
-	where, args = acc.where(where, args)
+	if f.Q != "" {
+		where = append(where, "(name LIKE ? OR phone LIKE ?)")
+		args = append(args, "%"+f.Q+"%", "%"+f.Q+"%")
+	}
+	return f.Account.where(where, args)
+}
+
+func (s *Store) ListLeads(ctx context.Context, f LeadFilter, limit int) ([]Lead, error) {
+	where, args := f.where()
 	args = append(args, limit)
 	return s.queryLeads(ctx, `SELECT `+leadCols+` FROM leads WHERE `+strings.Join(where, " AND ")+
 		` ORDER BY updated_at DESC LIMIT ?`, args...)
@@ -646,4 +694,28 @@ func (s *Store) ValidAdminSession(ctx context.Context, tok string) bool {
 func (s *Store) DeleteAdminSession(ctx context.Context, tok string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM admin_sessions WHERE token_hash = ?`, hashToken(tok))
 	return err
+}
+
+// LabelCount: jumlah leads per label; label "" = belum berlabel.
+type LabelCount struct {
+	Label string `json:"label"`
+	Total int    `json:"total"`
+}
+
+// CountByLabel: semua label yang dipakai, terbanyak dulu.
+func (s *Store) CountByLabel(ctx context.Context) ([]LabelCount, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT category, COUNT(*) FROM leads GROUP BY category COLLATE NOCASE ORDER BY COUNT(*) DESC, category`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []LabelCount{}
+	for rows.Next() {
+		var c LabelCount
+		if err := rows.Scan(&c.Label, &c.Total); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }

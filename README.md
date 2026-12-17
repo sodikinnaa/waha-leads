@@ -32,6 +32,8 @@ Harian:
 
 Admin: `create_session` (buat nomor baru + QR), `get_qr`, `restart_session`, `set_webhook` dan `stop_session` (keduanya wajib `confirm=true`).
 
+**Label & pesan per leads dari CSV.** Impor CSV mengenali kolom `nama`, `nomor` (wajib), `label` (atau `kategori`: bimbel, laundry, ...), `alamat`, `sumber`, `pesan` (teks pesan auto kirim, boleh `{nama}` dst.), dan `template` (nama template tersimpan, dipakai kalau `pesan` kosong). Pesan disimpan di baris leads yang sama dan itulah yang dikirim rotator. Nomor yang sudah ada tidak ditimpa; hanya label dan pesan yang masih kosong yang diisi. Label bisa diubah di panel leads, difilter di tabel (`GET /api/leads?label=`, `"-"` = belum berlabel), dihitung per label (`GET /api/leads/labels`), dan dipakai untuk isi pesan massal. MCP: `list_leads` (`label`, `per_label`), `update_lead` (`label`, `draft`), `import_leads` (kolom yang sama), `set_lead_draft` (`label`).
+
 **Template, auto kirim (rotator), cek nomor.**
 - *Template pesan* (menu Template pesan, MCP `list_templates`/`save_template`): isian `{nama}`, `{kategori}`, `{alamat}`, `{nomor}` diisi dari data leads; isian kosong dihapus rapi.
 - *Pesan auto kirim per leads*: hanya calon leads (status `belum_dichat`, belum pernah dikirimi). Diisi per leads di panel leads, massal di menu Auto kirim, atau MCP `set_lead_draft`.

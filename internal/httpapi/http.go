@@ -107,12 +107,23 @@ func Handler(a *app.App) http.Handler {
 		writeJSON(w, http.StatusOK, a.Accounts(r.Context()))
 	}))
 	mux.Handle("GET /api/leads", adminOnly(func(w http.ResponseWriter, r *http.Request) {
-		list, err := a.Store.ListLeads(r.Context(), r.URL.Query().Get("status"), r.URL.Query().Get("q"), accountQuery(r), r.URL.Query().Get("wa_check"), 500)
+		q := r.URL.Query()
+		list, err := a.Store.ListLeads(r.Context(), store.LeadFilter{
+			Status: q.Get("status"), Q: q.Get("q"), Account: accountQuery(r), WACheck: q.Get("wa_check"), Label: q.Get("label"),
+		}, 500)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
 		writeJSON(w, http.StatusOK, list)
+	}))
+	mux.Handle("GET /api/leads/labels", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		c, err := a.Store.CountByLabel(r.Context())
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, c)
 	}))
 	mux.Handle("GET /api/leads/counts", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		c, err := a.Store.CountByStatus(r.Context())
@@ -151,6 +162,7 @@ func Handler(a *app.App) http.Handler {
 			NextFollowup *string `json:"next_followup"`
 			Note         *string `json:"note"`
 			Name         *string `json:"name"`
+			Label        *string `json:"label"`
 			// Nomor WA yang memegang leads; keduanya "" = kosongkan.
 			WAServer  *string `json:"wa_server"`
 			WASession *string `json:"wa_session"`
@@ -161,7 +173,7 @@ func Handler(a *app.App) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body tidak valid"})
 			return
 		}
-		u := store.LeadUpdate{Status: in.Status, NextFollowup: in.NextFollowup, AppendNote: in.Note, Name: in.Name, Draft: in.Draft}
+		u := store.LeadUpdate{Status: in.Status, NextFollowup: in.NextFollowup, AppendNote: in.Note, Name: in.Name, Draft: in.Draft, Category: in.Label}
 		if in.WAServer != nil || in.WASession != nil {
 			acc, err := a.LeadAccount(deref(in.WAServer), deref(in.WASession))
 			if err != nil {
@@ -191,12 +203,12 @@ func Handler(a *app.App) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		res, err := a.Store.ImportLeads(r.Context(), leads)
+		res, warn, err := a.ImportLeads(r.Context(), leads)
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"inserted": res.Inserted, "duplicates": res.Duplicates, "invalid": invalid})
+		writeJSON(w, http.StatusOK, map[string]any{"inserted": res.Inserted, "duplicates": res.Duplicates, "updated": res.Updated, "invalid": append(invalid, warn...)})
 	}))
 	mux.Handle("GET /api/followups", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		until := r.URL.Query().Get("until")

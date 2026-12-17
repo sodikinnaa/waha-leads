@@ -63,7 +63,7 @@ export function FollowupsPage({ onCount }: { onCount: (n: number) => void }) {
           </div>
         )}
         {error && <div className="border-b border-line bg-danger-soft px-4 py-2 text-danger">{error}</div>}
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-auto">
           {leads && (
             <LeadsTable
               leads={leads}

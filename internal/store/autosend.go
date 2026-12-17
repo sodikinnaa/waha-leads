@@ -101,11 +101,21 @@ type DraftTarget struct {
 	IDs       []int64
 	Account   Account
 	OnlyEmpty bool
+	// Label: hanya leads berlabel ini ("-" = belum berlabel).
+	Label string
 }
 
 // QueueCandidates: leads yang akan diisi draft (dengan data untuk isian template).
 func (s *Store) QueueCandidates(ctx context.Context, t DraftTarget) ([]Lead, error) {
 	where, args := t.Account.where([]string{queueable}, nil)
+	switch l := strings.TrimSpace(t.Label); l {
+	case "":
+	case "-":
+		where = append(where, "category = ''")
+	default:
+		where = append(where, "category = ? COLLATE NOCASE")
+		args = append(args, l)
+	}
 	if t.OnlyEmpty {
 		where = append(where, "draft = ''")
 	}
