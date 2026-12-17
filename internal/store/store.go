@@ -370,7 +370,7 @@ func (s *Store) queryLeads(ctx context.Context, q string, args ...any) ([]Lead, 
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Lead
+	out := []Lead{}
 	for rows.Next() {
 		l, err := scanLead(rows)
 		if err != nil {
@@ -469,7 +469,7 @@ func (s *Store) LeadMessages(ctx context.Context, leadID int64, limit int) ([]Me
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Message
+	out := []Message{}
 	for rows.Next() {
 		var m Message
 		if err := rows.Scan(&m.Server, &m.Session, &m.ChatID, &m.FromMe, &m.Body, &m.TS); err != nil {
@@ -517,7 +517,7 @@ func (s *Store) ListServers(ctx context.Context) ([]ServerRow, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ServerRow
+	out := []ServerRow{}
 	for rows.Next() {
 		var r ServerRow
 		if err := rows.Scan(&r.Name, &r.URL, &r.APIKeyEnc, &r.CreatedAt); err != nil {

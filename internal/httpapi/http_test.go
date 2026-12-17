@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -982,4 +983,24 @@ func TestDashboardSend(t *testing.T) {
 		t.Fatalf("tanpa login harus 401, dapat %d", resp.StatusCode)
 	}
 	resp.Body.Close()
+}
+
+// Leads tanpa chat: messages harus [] (bukan null), daftar kosong juga [].
+// null membuat panel detail dashboard crash ("reading 'length'").
+func TestEmptyListsAreArrays(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.app.Store.ImportLeads(ctx, []store.Lead{{Phone: "6282222222222", Name: "Tanpa chat"}})
+	l, _ := e.app.Store.GetLeadByPhone(ctx, "6282222222222")
+	call := adminLogin(t, e)
+	var raw map[string]json.RawMessage
+	call("GET", fmt.Sprintf("/api/leads/%d", l.ID), nil, &raw)
+	if string(raw["messages"]) != "[]" {
+		t.Fatalf("messages harus [], dapat %s", raw["messages"])
+	}
+	var leads json.RawMessage
+	call("GET", "/api/leads?q=tidak-ada-yang-cocok", nil, &leads)
+	if string(leads) != "[]" {
+		t.Fatalf("daftar leads kosong harus [], dapat %s", leads)
+	}
 }
