@@ -5,3 +5,7 @@ data/
 *.db-*
 /server
 /hashpw
+
+# Hasil build dashboard web (dibuat CI / npm run build:web)
+/internal/webui/dist/*
+!/internal/webui/dist/.gitkeep

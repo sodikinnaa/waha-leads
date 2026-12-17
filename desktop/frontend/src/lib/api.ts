@@ -3,6 +3,7 @@
 // tampilan bisa dikerjakan tanpa backend.
 
 import { mockApi } from "./mock";
+import { webApi } from "./web";
 
 export type Status = "belum_dichat" | "sudah_dichat" | "membalas" | "minat" | "tidak_minat" | "deal";
 
@@ -126,8 +127,10 @@ declare global {
   }
 }
 
-export const isMock = !window.go?.main?.App;
-export const api: Api = window.go?.main?.App ?? mockApi;
+/** Dashboard web di /dashboard (build dengan `npm run build:web`). */
+export const isWeb = !window.go?.main?.App && import.meta.env.MODE === "web";
+export const isMock = !window.go?.main?.App && !isWeb;
+export const api: Api = window.go?.main?.App ?? (isWeb ? webApi : mockApi);
 
 export const SESSION_EXPIRED = "SESSION_EXPIRED";
 export const UNREACHABLE = "UNREACHABLE:";
