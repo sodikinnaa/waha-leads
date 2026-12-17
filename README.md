@@ -72,22 +72,25 @@ dengan event `message.any`.
 
 Semua kecuali login memakai header `Authorization: Bearer <token>`.
 
-## Yang perlu dicek ke WAHA versi kamu
+## Kecocokan dengan WAHA
 
-Semua endpoint WAHA ada di `internal/waha/client.go`. Ditulis dari pengetahuan umum tentang API WAHA dan belum diuji ke WAHA asli:
+Semua endpoint di `internal/waha/client.go` sudah dicocokkan ke kode sumber WAHA dan diuji ke WAHA asli versi 2026.11.1 (Core, engine NOWEB): header `X-Api-Key`, env `WAHA_API_KEY`, daftar dan buat sesi dengan webhook, start/stop/restart/logout, QR (`Accept: application/json`), chats overview, messages, sendText, check-exists, dan penerjemah `@lid` ke nomor.
 
-- `GET /api/sessions?all=true`, `POST /api/sessions`, `POST /api/sessions/{name}/restart|stop|logout`
-- `GET /api/{session}/auth/qr?format=image`
-- `GET /api/{session}/chats/overview`, `GET /api/{session}/chats/{chatId}/messages`
-- `POST /api/sendText`, `GET /api/contacts/check-exists`
-- Nama env API key di container WAHA (`WAHA_API_KEY` atau `WHATSAPP_API_KEY`)
-- WAHA Core (gratis) kemungkinan hanya mendukung satu sesi per server. Tiga nomor berarti WAHA Plus atau tiga container.
-- Nomor yang tampil sebagai `@lid` (bukan `@c.us`) tidak bisa dicocokkan ke leads lewat nomor.
+Pengirim yang tampil sebagai `@lid` diterjemahkan ke nomor lewat `GET /api/{session}/lids/{lid}` supaya tetap cocok ke leads. Kalau WAHA belum tahu nomornya, pesan tetap dicatat tapi tidak jadi leads.
 
 ## Tes
 
 ```bash
 go test ./...
+```
+
+Tes ujung ke ujung ke backend yang sedang jalan (WAHA asli, klien MCP asli). Tes ini membuat server `e2e` dan sesi `e2e1` lalu menghapusnya, tanpa mengirim pesan WhatsApp:
+
+```bash
+E2E_BASE_URL=https://leads.siapdigital.id E2E_ADMIN_PASS=... \
+E2E_MCP_TOKEN=... E2E_MCP_ADMIN_TOKEN=... \
+E2E_WAHA_URL=http://waha:3000 E2E_WAHA_KEY=... \
+go test -tags e2e -v ./e2e
 ```
 
 Tes memakai WAHA palsu dan menguji: token harian tidak bisa membuka admin, login admin, alur kirim dua langkah, jeda kontak dingin, find_unreplied, impor CSV, webhook, follow up, API admin, tambah/ubah/hapus server dengan tes koneksi, dan enkripsi API key di database.

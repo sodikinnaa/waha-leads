@@ -135,7 +135,7 @@ func (a *App) Accounts(ctx context.Context) []Account {
 	var (
 		mu  sync.Mutex
 		wg  sync.WaitGroup
-		out []Account
+		out = []Account{}
 	)
 	for name, c := range a.snapshot() {
 		wg.Add(1)
@@ -406,7 +406,17 @@ func (a *App) HandleEvent(ctx context.Context, server string, ev waha.Event) err
 	if ts == 0 {
 		ts = a.now().Unix()
 	}
-	_, err := a.Store.RecordMessage(ctx, m.ID, phone.FromChatID(chatID), store.Message{
+	num := phone.FromChatID(chatID)
+	if num == "" && strings.HasSuffix(chatID, "@lid") {
+		// WhatsApp menyembunyikan nomor di balik @lid; tanya WAHA nomornya
+		// supaya pesan tetap bisa dicocokkan ke leads.
+		if _, c, err := a.Client(server); err == nil {
+			if pn, err := c.PNByLID(ctx, ev.Session, chatID); err == nil {
+				num = phone.FromChatID(pn)
+			}
+		}
+	}
+	_, err := a.Store.RecordMessage(ctx, m.ID, num, store.Message{
 		Server: server, Session: ev.Session, ChatID: chatID, FromMe: m.FromMe, Body: m.Body, TS: ts,
 	})
 	return err

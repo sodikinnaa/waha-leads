@@ -65,6 +65,13 @@ func (f *fakeWAHA) handler(t *testing.T) http.Handler {
 			{"id": "123@g.us", "name": "Grup", "lastMessage": map[string]any{"timestamp": old, "fromMe": false, "body": "x"}},
 		})
 	})
+	mux.HandleFunc("GET /api/{session}/lids/{lid}", func(w http.ResponseWriter, r *http.Request) {
+		pn := ""
+		if r.PathValue("lid") == "99887766@lid" {
+			pn = "6282222222222@c.us"
+		}
+		json.NewEncoder(w).Encode(map[string]any{"lid": r.PathValue("lid"), "pn": pn})
+	})
 	mux.HandleFunc("POST /api/sendText", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		json.NewDecoder(r.Body).Decode(&body)
@@ -335,13 +342,17 @@ func TestImportWebhookFollowup(t *testing.T) {
 	hook("rahasia-webhook", map[string]any{"id": "a2", "timestamp": now, "from": "6282222222222@c.us", "fromMe": false, "body": "Boleh, berapa harganya?"})
 	hook("rahasia-webhook", map[string]any{"id": "a2", "timestamp": now, "from": "6282222222222@c.us", "fromMe": false, "body": "Boleh, berapa harganya?"}) // duplikat
 	hook("rahasia-webhook", map[string]any{"id": "a3", "timestamp": now, "from": "6287777777777@c.us", "fromMe": false, "body": "Info dong"})
+	// Pengirim dengan ID @lid diterjemahkan ke nomor lewat WAHA.
+	hook("rahasia-webhook", map[string]any{"id": "a4", "timestamp": now + 1, "from": "99887766@lid", "fromMe": false, "body": "Saya dari HP lain"})
+	// @lid yang nomornya belum diketahui tetap dicatat, tapi tidak jadi leads.
+	hook("rahasia-webhook", map[string]any{"id": "a5", "timestamp": now, "from": "11112222@lid", "fromMe": false, "body": "Halo"})
 
 	l, err := e.app.Store.GetLeadByPhone(context.Background(), "6282222222222")
 	if err != nil || l.Status != "membalas" {
 		t.Fatalf("status harus membalas: %+v %v", l, err)
 	}
 	msgs, _ := e.app.Store.LeadMessages(context.Background(), l.ID, 10)
-	if len(msgs) != 2 || msgs[0].FromMe != true {
+	if len(msgs) != 3 || msgs[0].FromMe != true || msgs[2].Body != "Saya dari HP lain" {
 		t.Fatalf("riwayat pesan salah: %+v", msgs)
 	}
 	baru, err := e.app.Store.GetLeadByPhone(context.Background(), "6287777777777")

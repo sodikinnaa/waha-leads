@@ -207,6 +207,18 @@ func (c *Client) CheckExists(ctx context.Context, session, phone string) (*Numbe
 	return &out, err
 }
 
+// PNByLID menerjemahkan ID tersembunyi WhatsApp ("...@lid") ke chatId nomor
+// ("628...@c.us"). Hasil kosong berarti WAHA belum tahu nomornya.
+// GET /api/{session}/lids/{lid}
+func (c *Client) PNByLID(ctx context.Context, session, lid string) (string, error) {
+	var out struct {
+		LID string `json:"lid"`
+		PN  string `json:"pn"`
+	}
+	err := c.do(ctx, http.MethodGet, "/api/"+url.PathEscape(session)+"/lids/"+url.PathEscape(lid), nil, nil, &out)
+	return out.PN, err
+}
+
 // ---- Webhook ----
 
 // Event adalah body webhook dari WAHA.

@@ -7,9 +7,7 @@ services:
     image: devlikeapro/waha:latest
     restart: unless-stopped
     environment:
-      # Cek nama env API key di dokumentasi WAHA versi kamu.
       WAHA_API_KEY: ${WAHA_KEY_VPS1}
-      WHATSAPP_API_KEY: ${WAHA_KEY_VPS1}
     volumes:
       - waha-sessions:/app/.sessions
     # Sengaja tidak dibuka ke publik; hanya backend yang mengakses.
