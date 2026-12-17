@@ -35,6 +35,9 @@ func Handler(a *app.App) http.Handler {
 	admin := server.NewStreamableHTTPServer(mcptools.NewServer(a, true),
 		append(mcpOpts, server.WithEndpointPath("/mcp/admin"), server.WithStateLess(true))...)
 
+	// Halaman status; hanya tepat "/", path lain tetap 404.
+	mux.HandleFunc("GET /{$}", home)
+
 	// Token harian TIDAK bisa membuka /mcp/admin.
 	mux.Handle("/mcp", requireBearer(func(r *http.Request, tok string) bool {
 		return eq(tok, a.Cfg.MCPToken) || eq(tok, a.Cfg.MCPAdminToken)
