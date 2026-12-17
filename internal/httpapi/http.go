@@ -98,6 +98,7 @@ func Handler(a *app.App) http.Handler {
 	adminOnly := func(h http.HandlerFunc) http.Handler {
 		return requireBearer(func(r *http.Request, tok string) bool { return a.Store.ValidAdminSession(r.Context(), tok) }, h)
 	}
+	registerAutoSend(mux, a, adminOnly)
 	mux.Handle("POST /api/admin/logout", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		_ = a.Store.DeleteAdminSession(r.Context(), bearer(r))
 		w.WriteHeader(http.StatusNoContent)
@@ -153,12 +154,14 @@ func Handler(a *app.App) http.Handler {
 			// Nomor WA yang memegang leads; keduanya "" = kosongkan.
 			WAServer  *string `json:"wa_server"`
 			WASession *string `json:"wa_session"`
+			// Pesan auto kirim; "" = keluarkan dari antrian.
+			Draft *string `json:"draft"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body tidak valid"})
 			return
 		}
-		u := store.LeadUpdate{Status: in.Status, NextFollowup: in.NextFollowup, AppendNote: in.Note, Name: in.Name}
+		u := store.LeadUpdate{Status: in.Status, NextFollowup: in.NextFollowup, AppendNote: in.Note, Name: in.Name, Draft: in.Draft}
 		if in.WAServer != nil || in.WASession != nil {
 			acc, err := a.LeadAccount(deref(in.WAServer), deref(in.WASession))
 			if err != nil {

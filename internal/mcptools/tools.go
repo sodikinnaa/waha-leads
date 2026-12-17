@@ -66,16 +66,20 @@ func NewServer(a *app.App, admin bool) *server.MCPServer {
 	instr := "Akses WhatsApp (lewat WAHA) dan database leads milik Siap Digital. " +
 		"Membaca boleh langsung. Untuk kirim pesan: panggil send_message tanpa confirm_code, tunjukkan pratinjaunya ke pemilik, " +
 		"dan panggil lagi dengan confirm_code hanya setelah pemilik setuju. " +
-		"Ada beberapa nomor WhatsApp; tiap leads mencatat nomor yang memegangnya (wa_server/wa_session), jadi follow up sebaiknya dari nomor itu."
+		"Ada beberapa nomor WhatsApp; tiap leads mencatat nomor yang memegangnya (wa_server/wa_session), jadi follow up sebaiknya dari nomor itu. " +
+		"Calon leads bisa diberi pesan auto kirim (set_lead_draft, dari template) yang dikirim bergiliran oleh rotator nomor (autosend_status); " +
+		"check_numbers mengecek nomor terdaftar di WhatsApp."
 	if admin {
 		name = "waha-leads-admin"
-		instr += " Tools admin (create_session, get_qr, restart_session, set_webhook, stop_session) mengubah nomor yang tersambung; " +
-			"set_webhook dan stop_session selalu minta persetujuan pemilik dulu."
+		instr += " Tools admin (create_session, get_qr, restart_session, set_webhook, stop_session, set_autosend) mengubah nomor yang tersambung " +
+			"atau pengiriman otomatis; set_webhook, stop_session, dan set_autosend selalu minta persetujuan pemilik dulu."
 	}
 	s := server.NewMCPServer(name, "0.1.0", server.WithToolCapabilities(false), server.WithInstructions(instr))
 	registerDaily(s, a)
+	registerAutoSendDaily(s, a)
 	if admin {
 		registerAdmin(s, a)
+		registerAutoSendAdmin(s, a)
 	}
 	return s
 }
