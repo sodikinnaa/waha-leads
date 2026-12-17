@@ -191,6 +191,32 @@ func resultText(t *testing.T, out map[string]any) (string, bool) {
 	return text, isErr
 }
 
+func TestHome(t *testing.T) {
+	e := setup(t)
+	get := func(path, accept string) (*http.Response, string) {
+		req, _ := http.NewRequest("GET", e.srv.URL+path, nil)
+		if accept != "" {
+			req.Header.Set("Accept", accept)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp, string(b)
+	}
+	if resp, body := get("/", ""); resp.StatusCode != 200 || !strings.Contains(body, `"status":"ok"`) {
+		t.Fatalf("GET / (JSON) harus 200 status ok, dapat %d %s", resp.StatusCode, body)
+	}
+	if resp, body := get("/", "text/html"); resp.StatusCode != 200 || !strings.Contains(body, "Backend berjalan") {
+		t.Fatalf("GET / (HTML) harus 200, dapat %d", resp.StatusCode)
+	}
+	if resp, _ := get("/tidak-ada", ""); resp.StatusCode != 404 {
+		t.Fatalf("path lain harus tetap 404, dapat %d", resp.StatusCode)
+	}
+}
+
 func TestAuth(t *testing.T) {
 	e := setup(t)
 	if code, _ := e.callTool(t, "/mcp", "salah", "list_accounts", nil); code != 401 {
