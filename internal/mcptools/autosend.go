@@ -64,6 +64,42 @@ func registerAutoSendDaily(s *server.MCPServer, a *app.App) {
 		return jsonResult(list)
 	})
 
+	s.AddTool(mcp.NewTool("render_template",
+		mcp.WithDescription("Lihat hasil template (atau teks) untuk satu leads: {nama}, {kategori}, {alamat}, {nomor} diisi dari data leads. "+
+			"Hanya membaca, tidak menyimpan dan tidak mengirim; hasilnya bisa dipakai untuk send_message atau set_lead_draft."),
+		mcp.WithNumber("lead_id", mcp.Required(), mcp.Description("ID leads.")),
+		mcp.WithNumber("template_id", mcp.Description("Template dari list_templates.")),
+		mcp.WithString("template_name", mcp.Description("Atau nama template (tanpa beda huruf besar/kecil).")),
+		mcp.WithString("text", mcp.Description("Atau teks bebas dengan isian {nama} dst.")),
+		mcp.WithReadOnlyHintAnnotation(true),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		l, err := a.Store.GetLead(ctx, int64(req.GetInt("lead_id", 0)))
+		if err != nil {
+			return errResult(fmt.Errorf("leads: %w", err))
+		}
+		body, name := req.GetString("text", ""), ""
+		tid, tname := int64(req.GetInt("template_id", 0)), strings.TrimSpace(req.GetString("template_name", ""))
+		if tid > 0 || tname != "" {
+			list, err := a.Store.ListTemplates(ctx)
+			if err != nil {
+				return errResult(err)
+			}
+			for _, t := range list {
+				if t.ID == tid || (tname != "" && strings.EqualFold(t.Name, tname)) {
+					body, name = t.Body, t.Name
+				}
+			}
+			if name == "" {
+				return errResult(fmt.Errorf("template tidak ditemukan; lihat list_templates"))
+			}
+		}
+		if strings.TrimSpace(body) == "" {
+			return errResult(fmt.Errorf("isi template_id, template_name, atau text"))
+		}
+		return jsonResult(map[string]any{"lead_id": l.ID, "nama": l.Name, "nomor": l.Phone, "label": l.Category,
+			"template": name, "text": app.RenderTemplate(body, l), "bisa_auto_kirim": l.Queueable()})
+	})
+
 	s.AddTool(mcp.NewTool("save_template",
 		mcp.WithDescription("Buat (tanpa id) atau ubah template pesan. Boleh memakai {nama}, {kategori}, {alamat}, {nomor}. "+
 			"Tunjukkan isi template ke pemilik dan simpan setelah pemilik setuju."),

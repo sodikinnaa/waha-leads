@@ -351,14 +351,27 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 		mcp.WithString("wa_check", mcp.Description("Status nomor WA: ok = valid/terdaftar, invalid = tidak terdaftar, none = belum dicek (cek dengan check_numbers)."),
 			mcp.Enum("ok", "invalid", "none")),
 		mcp.WithString("label", mcp.Description("Label leads (kategori usaha), mis. bimbel, laundry. \"-\" = belum berlabel. Daftar label ada di per_label.")),
-		mcp.WithNumber("limit", mcp.Description("Default 50, maksimal 500.")),
+		mcp.WithNumber("limit", mcp.Description("Default 100, maksimal 500 (detail=true: maksimal 100).")),
+		mcp.WithNumber("offset", mcp.Description("Lewati sekian baris pertama, untuk halaman berikutnya (lihat next_offset).")),
+		mcp.WithBoolean("detail", mcp.Description("true = semua kolom (alamat, catatan, isi pesan, dst.). Default ringkas: "+
+			"id, nama, nomor, label, status, wa_check, pemegang, ada_pesan, follow up. Untuk detail satu leads pakai get_lead.")),
 		mcp.WithReadOnlyHintAnnotation(true),
 	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		list, err := a.Store.ListLeads(ctx, store.LeadFilter{
+		f := store.LeadFilter{
 			Status: req.GetString("status", ""), Q: req.GetString("search", ""), Account: accountArg(req),
 			WACheck: req.GetString("wa_check", ""), Label: req.GetString("label", ""),
-		},
-			clamp(req.GetInt("limit", 50), 1, 500))
+		}
+		detail := req.GetBool("detail", false)
+		limit := clamp(req.GetInt("limit", 100), 1, 500)
+		if detail && limit > 100 {
+			limit = 100
+		}
+		offset := clamp(req.GetInt("offset", 0), 0, 1<<30)
+		list, err := a.Store.ListLeadsPage(ctx, f, limit, offset)
+		if err != nil {
+			return errResult(err)
+		}
+		total, err := a.Store.CountLeads(ctx, f)
 		if err != nil {
 			return errResult(err)
 		}
@@ -370,7 +383,21 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 		if err != nil {
 			return errResult(err)
 		}
-		return jsonResult(map[string]any{"count": len(list), "leads": list, "per_number": per, "per_label": labels})
+		out := map[string]any{"total": total, "count": len(list), "offset": offset, "per_number": per, "per_label": labels}
+		if next := offset + len(list); next < total {
+			out["next_offset"] = next
+		}
+		if detail {
+			out["leads"] = list
+		} else {
+			rows := make([]compactLead, len(list))
+			for i, l := range list {
+				rows[i] = compactLead{ID: l.ID, Name: l.Name, Phone: l.Phone, Label: l.Category, Status: l.Status,
+					WACheck: l.WACheck, Holder: l.WASession, HasDraft: l.Draft != "", Followup: l.NextFollowup}
+			}
+			out["leads"] = rows
+		}
+		return compactJSON(out)
 	})
 
 	// 10. update_lead
@@ -639,4 +666,26 @@ func clamp(v, lo, hi int) int {
 		return hi
 	}
 	return v
+}
+
+// compactLead: baris ringkas list_leads supaya hasil ratusan leads tetap kecil.
+type compactLead struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"nama,omitempty"`
+	Phone    string `json:"nomor"`
+	Label    string `json:"label,omitempty"`
+	Status   string `json:"status"`
+	WACheck  string `json:"wa_check,omitempty"`
+	Holder   string `json:"pemegang,omitempty"`
+	HasDraft bool   `json:"ada_pesan,omitempty"`
+	Followup string `json:"follow_up,omitempty"`
+}
+
+// compactJSON seperti jsonResult tapi tanpa indentasi (hasil besar).
+func compactJSON(v any) (*mcp.CallToolResult, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return errResult(err)
+	}
+	return mcp.NewToolResultText(string(b)), nil
 }
