@@ -477,8 +477,8 @@ func TestToolCount(t *testing.T) {
 	count := func(admin bool) int {
 		return len(mcptools.NewServer(e.app, admin).ListTools())
 	}
-	if d, a := count(false), count(true); d != 15 || a != 20 {
-		t.Fatalf("jumlah tools harian=%d admin=%d, harusnya 15 dan 20", d, a)
+	if d, a := count(false), count(true); d != 16 || a != 21 {
+		t.Fatalf("jumlah tools harian=%d admin=%d, harusnya 16 dan 21", d, a)
 	}
 }
 
@@ -1374,10 +1374,10 @@ func TestMCPConnectorURL(t *testing.T) {
 		return resp.StatusCode, string(b)
 	}
 	count := func(body string) int { return strings.Count(body, `"inputSchema"`) }
-	if code, body := post("/mcp/k/token-harian"); code != 200 || count(body) != 15 {
+	if code, body := post("/mcp/k/token-harian"); code != 200 || count(body) != 16 {
 		t.Fatalf("harian lewat URL: %d, %d tools", code, count(body))
 	}
-	if code, body := post("/mcp/admin/k/token-admin"); code != 200 || count(body) != 20 {
+	if code, body := post("/mcp/admin/k/token-admin"); code != 200 || count(body) != 21 {
 		t.Fatalf("admin lewat URL: %d, %d tools", code, count(body))
 	}
 	for _, p := range []string{"/mcp/admin/k/token-harian", "/mcp/k/salah", "/mcp/admin/k/", "/mcp/k/"} {
@@ -1395,5 +1395,95 @@ func TestMCPConnectorURL(t *testing.T) {
 	call("GET", "/api/mcp", nil, &info)
 	if len(info.Endpoints) != 2 || !strings.HasSuffix(info.Endpoints[1].ConnectorURL, "/mcp/admin/k/token-admin") {
 		t.Fatalf("connector_url: %+v", info)
+	}
+}
+
+// Ringkasan monitoring: auto kirim yang berhasil dan yang dilewati tercatat
+// permanen, balasan dihitung dari pesan masuk, dan angkanya muncul di /api/stats.
+func TestStatsEndpoint(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.app.CheckGap = 0
+	now := time.Date(2026, 12, 18, 10, 0, 0, 0, app.WIB)
+	e.app.SetClock(func() time.Time { return now })
+	day := now.Format("2006-01-02")
+
+	// Tanpa token: tertutup.
+	resp, err := http.Get(e.srv.URL + "/api/stats")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 401 {
+		t.Fatalf("/api/stats tanpa token harus 401, dapat %d", resp.StatusCode)
+	}
+
+	// Nomor mati lebih dulu di antrian supaya satu putaran menguji keduanya:
+	// yang mati dilewati (tercatat gagal), lalu yang valid terkirim.
+	e.app.Store.ImportLeads(ctx, []store.Lead{
+		{Phone: "6289999999999", Name: "Nomor Mati"},
+		{Phone: "6282222222222", Name: "Bimbel A"},
+	})
+	call := adminLogin(t, e)
+	var res struct {
+		Updated int
+		Error   string
+	}
+	if code := call("POST", "/api/leads/drafts", map[string]any{"text": "Halo Kak {nama}."}, &res); code != 200 || res.Updated != 2 {
+		t.Fatalf("pasang pesan: %d %+v", code, res)
+	}
+	var autoSt app.AutoSendStatus
+	if code := call("PUT", "/api/autosend", map[string]any{"enabled": true,
+		"numbers": []map[string]string{{"session": "nomor1"}}, "interval_minutes": 60,
+		"start_hour": 8, "end_hour": 20}, &autoSt); code != 200 {
+		t.Fatalf("nyalakan auto kirim: %d", code)
+	}
+	// Satu putaran: nomor mati dilewati (tercatat gagal), yang valid terkirim.
+	if n := e.app.AutoSendTick(ctx); n != 1 {
+		t.Fatalf("putaran harus mengirim 1, dapat %d", n)
+	}
+	// Balasan masuk pada hari yang sama.
+	if _, err := e.app.Store.RecordMessage(ctx, "in-1", "6282222222222", store.Message{
+		Server: "vps1", Session: "nomor1", ChatID: "6282222222222@c.us",
+		Body: "berapa harganya?", TS: now.Add(time.Hour).Unix(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var s app.Stats
+	if code := call("GET", "/api/stats?day="+day+"&days=7", nil, &s); code != 200 {
+		t.Fatalf("GET /api/stats: %d", code)
+	}
+	if s.Day != day || len(s.Series) != 7 {
+		t.Fatalf("hari=%s titik tren=%d, harusnya %s dan 7", s.Day, len(s.Series), day)
+	}
+	if s.Today.SentAuto != 1 {
+		t.Fatalf("terkirim auto harus 1, dapat %d", s.Today.SentAuto)
+	}
+	if s.Today.FailedAuto < 1 {
+		t.Fatalf("nomor yang tidak terdaftar harus tercatat gagal, dapat %d", s.Today.FailedAuto)
+	}
+	if s.Today.Replies != 1 {
+		t.Fatalf("balasan harus 1, dapat %d", s.Today.Replies)
+	}
+	if len(s.Numbers) != 1 || s.Numbers[0].Session != "nomor1" || s.Numbers[0].Sent != 1 {
+		t.Fatalf("per nomor: %+v", s.Numbers)
+	}
+	if s.Numbers[0].LastError == "" {
+		t.Fatal("nomor1 harus membawa alasan gagal terakhir")
+	}
+	if len(s.Failures) == 0 || s.Failures[0].Phone != "6289999999999" {
+		t.Fatalf("kegagalan terakhir harus menyebut nomornya: %+v", s.Failures)
+	}
+	// Corong kumulatif: dua leads, satu sudah dichat, satu membalas.
+	if s.Funnel.Total != 2 || s.Funnel.Membalas != 1 {
+		t.Fatalf("corong: %+v", s.Funnel)
+	}
+	if s.Capacity != 12 {
+		t.Fatalf("kapasitas 1 nomor x 12 jam / 60 menit harus 12, dapat %d", s.Capacity)
+	}
+	// Tren: titik terakhir adalah hari ini dan memuat kiriman tadi.
+	if lastPoint := s.Series[len(s.Series)-1]; lastPoint.Day != day || lastPoint.Sent != 1 || lastPoint.Replies != 1 {
+		t.Fatalf("titik tren terakhir: %+v", lastPoint)
 	}
 }

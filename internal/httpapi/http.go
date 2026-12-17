@@ -114,6 +114,7 @@ func Handler(a *app.App) http.Handler {
 		return requireBearer(func(r *http.Request, tok string) bool { return a.Store.ValidAdminSession(r.Context(), tok) }, h)
 	}
 	registerAutoSend(mux, a, adminOnly)
+	registerStats(mux, a, adminOnly)
 	mux.Handle("POST /api/admin/logout", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		_ = a.Store.DeleteAdminSession(r.Context(), bearer(r))
 		w.WriteHeader(http.StatusNoContent)

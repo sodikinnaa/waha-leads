@@ -98,6 +98,24 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
 	token_hash TEXT PRIMARY KEY,
 	expires_at INTEGER NOT NULL
 );
+
+-- Riwayat permanen untuk statistik: tiap percobaan kirim (berhasil/gagal beserta
+-- alasannya) dan tiap perubahan status oleh orang. day = tanggal WIB, supaya
+-- hitungan harian tidak perlu konversi zona waktu di SQL.
+CREATE TABLE IF NOT EXISTS events (
+	id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	ts      INTEGER NOT NULL,
+	day     TEXT NOT NULL,
+	kind    TEXT NOT NULL,
+	source  TEXT NOT NULL DEFAULT '',
+	ok      INTEGER NOT NULL DEFAULT 1,
+	lead_id INTEGER REFERENCES leads(id) ON DELETE SET NULL,
+	server  TEXT NOT NULL DEFAULT '',
+	session TEXT NOT NULL DEFAULT '',
+	detail  TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS events_day ON events(kind, day);
+CREATE INDEX IF NOT EXISTS events_ts ON events(ts);
 `
 
 func Open(path string) (*Store, error) {
@@ -283,6 +301,7 @@ func (s *Store) UpdateLead(ctx context.Context, id int64, u LeadUpdate) (*Lead, 
 	if err != nil {
 		return nil, err
 	}
+	before := l.Status
 	if u.Status != nil {
 		if !ValidStatus(*u.Status) {
 			return nil, fmt.Errorf("status %q tidak dikenal; pilihan: %s", *u.Status, strings.Join(Statuses, ", "))
@@ -327,8 +346,14 @@ func (s *Store) UpdateLead(ctx context.Context, id int64, u LeadUpdate) (*Lead, 
 		}
 		l.Draft, l.AutoError = d, ""
 	}
+	now := time.Now()
 	_, err = s.db.ExecContext(ctx, `UPDATE leads SET status=?, notes=?, next_followup=?, name=?, category=?, wa_server=?, wa_session=?, draft=?, auto_error=?, updated_at=? WHERE id=?`,
-		l.Status, l.Notes, l.NextFollowup, l.Name, l.Category, l.WAServer, l.WASession, l.Draft, l.AutoError, time.Now().Unix(), id)
+		l.Status, l.Notes, l.NextFollowup, l.Name, l.Category, l.WAServer, l.WASession, l.Draft, l.AutoError, now.Unix(), id)
+	if err == nil && l.Status != before {
+		// Dicatat untuk statistik harian; gagal mencatat tidak membatalkan perubahan.
+		_ = s.LogEvent(ctx, Event{Kind: EventStatus, OK: true, LeadID: id,
+			Server: l.WAServer, Session: l.WASession, Detail: before + ">" + l.Status}, now)
+	}
 	return l, err
 }
 

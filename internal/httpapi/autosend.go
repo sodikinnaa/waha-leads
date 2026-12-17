@@ -18,6 +18,20 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
+// Ringkasan monitoring: angka hari ini, per nomor, tren, corong, kegagalan.
+// ?day=YYYY-MM-DD (default hari ini WIB) & ?days=N (panjang tren, default 14).
+func registerStats(mux *http.ServeMux, a *app.App, adminOnly func(http.HandlerFunc) http.Handler) {
+	mux.Handle("GET /api/stats", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		days, _ := strconv.Atoi(r.URL.Query().Get("days"))
+		s, err := a.Stats(r.Context(), strings.TrimSpace(r.URL.Query().Get("day")), days)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, s)
+	}))
+}
+
 // Template pesan, pesan auto kirim per leads, pengaturan auto kirim, cek nomor.
 func registerAutoSend(mux *http.ServeMux, a *app.App, adminOnly func(http.HandlerFunc) http.Handler) {
 	mux.Handle("GET /api/templates", adminOnly(func(w http.ResponseWriter, r *http.Request) {

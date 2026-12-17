@@ -261,6 +261,73 @@ export interface McpInfo {
   endpoints: McpEndpoint[];
 }
 
+/** Angka satu hari WIB. */
+export interface TodayStats {
+  sent_auto: number;
+  failed_auto: number;
+  sent_manual: number;
+  replies: number;
+  new_leads: number;
+  minat: number;
+  deal: number;
+  tidak_minat: number;
+}
+
+export interface NumberDay {
+  server: string;
+  session: string;
+  sent: number;
+  failed: number;
+  last_sent?: string;
+  last_error?: string;
+}
+
+export interface DayPoint {
+  day: string;
+  sent: number;
+  failed: number;
+  replies: number;
+}
+
+/** Corong kumulatif: tiap tahap menghitung leads yang pernah sampai ke sana. */
+export interface Funnel {
+  total: number;
+  dichat: number;
+  membalas: number;
+  minat: number;
+  deal: number;
+  tidak_minat: number;
+  status: Record<string, number>;
+}
+
+export interface FailureEvent {
+  at: string;
+  source?: string;
+  ok: boolean;
+  lead_id?: number;
+  name?: string;
+  phone?: string;
+  server?: string;
+  session?: string;
+  detail?: string;
+}
+
+export interface Stats {
+  day: string;
+  now: string;
+  days: number;
+  today: TodayStats;
+  numbers: NumberDay[];
+  series: DayPoint[];
+  funnel: Funnel;
+  failures: FailureEvent[];
+  queued: number;
+  autosend_active: boolean;
+  autosend_enabled: boolean;
+  /** Kapasitas kiriman per hari dengan pengaturan sekarang. */
+  capacity_per_day: number;
+}
+
 export interface Api {
   GetSettings(): Promise<Settings>;
   Login(baseUrl: string, username: string, password: string): Promise<{ expiresAt: string }>;
@@ -291,6 +358,8 @@ export interface Api {
   SaveTemplate(t: Template): Promise<Template>;
   DeleteTemplate(id: number): Promise<void>;
   ApplyDrafts(input: DraftInput): Promise<{ updated: number }>;
+  /** day "" = hari ini WIB; days = panjang tren (default 14). */
+  Stats(day: string, days: number): Promise<Stats>;
   AutoSendStatus(): Promise<AutoSendStatus>;
   SetAutoSend(cfg: AutoSendConfig): Promise<AutoSendStatus>;
   CheckNumbers(input: CheckInput): Promise<CheckReport>;

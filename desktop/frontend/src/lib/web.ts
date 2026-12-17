@@ -129,6 +129,7 @@ export const webApi: Api = {
   SaveTemplate: (t) => (t.id ? request("PUT", `/api/templates/${t.id}`, t) : request("POST", "/api/templates", t)),
   DeleteTemplate: (id) => request("DELETE", `/api/templates/${id}`),
   ApplyDrafts: (input) => request("POST", "/api/leads/drafts", input),
+  Stats: (day, days) => request("GET", `/api/stats?day=${enc(day)}&days=${days}`),
   AutoSendStatus: () => request("GET", "/api/autosend"),
   SetAutoSend: (cfg) => request("PUT", "/api/autosend", cfg),
   CheckNumbers: (input) => request("POST", "/api/numbers/check", input),
