@@ -1,0 +1,99 @@
+name: deploy
+
+# Build binary statis lalu unggah ke VPS lewat SSH. Server tidak perlu Go/Docker.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  APP_DIR: /opt/waha-leads
+  SERVICE: waha-leads
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test ./...
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build (linux/amd64, tanpa CGO)
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+            go build -trimpath -ldflags="-s -w" -o server ./cmd/server
+          file server
+
+      - name: Siapkan SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Unggah binary
+        env:
+          H: ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}
+          P: ${{ secrets.VPS_PORT || '22' }}
+        run: |
+          scp -i ~/.ssh/id_deploy -P "$P" -o IdentitiesOnly=yes \
+            server "$H:$APP_DIR/server.new"
+
+      - name: Ganti binary, restart, cek, rollback kalau gagal
+        env:
+          H: ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}
+          P: ${{ secrets.VPS_PORT || '22' }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "$P" -o IdentitiesOnly=yes "$H" \
+            APP_DIR="$APP_DIR" SERVICE="$SERVICE" SHA="$GITHUB_SHA" 'bash -s' <<'EOF'
+          set -euo pipefail
+          cd "$APP_DIR"
+          chmod 755 server.new
+          [ -f server ] && cp -f server server.prev
+          mv -f server.new server          # atomik, satu filesystem
+          echo "$SHA" > VERSION
+
+          sudo systemctl restart "$SERVICE"
+
+          # /mcp tanpa token membalas 401 kalau backend hidup.
+          for i in $(seq 1 20); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/mcp || true)
+            if [ "$code" = "401" ]; then echo "OK: backend hidup (commit $SHA)"; exit 0; fi
+            sleep 1
+          done
+
+          echo "GAGAL: backend tidak sehat, rollback ke binary sebelumnya" >&2
+          sudo journalctl -u "$SERVICE" -n 30 --no-pager >&2 || true
+          if [ -f server.prev ]; then
+            mv -f server.prev server
+            sudo systemctl restart "$SERVICE"
+          fi
+          exit 1
+          EOF
+
+      - name: Cek dari luar (HTTPS lewat Caddy)
+        run: |
+          code=$(curl -s -o /dev/null -m 20 -w '%{http_code}' https://leads.siapdigital.id/mcp)
+          echo "HTTPS /mcp -> $code"
+          [ "$code" = "401" ]
