@@ -107,7 +107,7 @@ func Handler(a *app.App) http.Handler {
 		writeJSON(w, http.StatusOK, a.Accounts(r.Context()))
 	}))
 	mux.Handle("GET /api/leads", adminOnly(func(w http.ResponseWriter, r *http.Request) {
-		list, err := a.Store.ListLeads(r.Context(), r.URL.Query().Get("status"), r.URL.Query().Get("q"), accountQuery(r), 500)
+		list, err := a.Store.ListLeads(r.Context(), r.URL.Query().Get("status"), r.URL.Query().Get("q"), accountQuery(r), r.URL.Query().Get("wa_check"), 500)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return

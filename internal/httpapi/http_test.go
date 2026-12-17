@@ -1140,3 +1140,29 @@ func TestTemplateAutoSendAndCheck(t *testing.T) {
 		t.Fatalf("kosongkan draft: %s", text)
 	}
 }
+
+// Filter status nomor WA di daftar leads (API dan MCP list_leads).
+func TestLeadsWACheckFilter(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.app.Store.ImportLeads(ctx, []store.Lead{{Phone: "6282222222222", Name: "Valid"}, {Phone: "6289999999999", Name: "Invalid"}, {Phone: "6283333333333", Name: "Belum"}})
+	now := time.Now()
+	e.app.Store.SetWACheck(ctx, "6282222222222", "ok", now)
+	e.app.Store.SetWACheck(ctx, "6289999999999", "invalid", now)
+	call := adminLogin(t, e)
+	for want, name := range map[string]string{"ok": "Valid", "invalid": "Invalid", "none": "Belum"} {
+		var got []store.Lead
+		call("GET", "/api/leads?wa_check="+want, nil, &got)
+		if len(got) != 1 || got[0].Name != name {
+			t.Fatalf("wa_check=%s: %+v", want, got)
+		}
+	}
+	var all []store.Lead
+	if call("GET", "/api/leads", nil, &all); len(all) != 3 {
+		t.Fatalf("tanpa filter harus 3, dapat %d", len(all))
+	}
+	_, res := e.callTool(t, "/mcp", "token-harian", "list_leads", map[string]any{"wa_check": "invalid"})
+	if text, isErr := resultText(t, res); isErr || !strings.Contains(text, `"count": 1`) || !strings.Contains(text, `"wa_check": "invalid"`) {
+		t.Fatalf("MCP list_leads wa_check: %s", text)
+	}
+}

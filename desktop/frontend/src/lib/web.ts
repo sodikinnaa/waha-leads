@@ -86,12 +86,13 @@ export const webApi: Api = {
     sessionStorage.removeItem(TOKEN_KEY);
   },
   Accounts: () => request("GET", "/api/accounts"),
-  Leads(status, q, server, session) {
+  Leads(status, q, server, session, waCheck) {
     const v = new URLSearchParams();
     if (status) v.set("status", status);
     if (q) v.set("q", q);
     if (server) v.set("server", server);
     if (session) v.set("session", session);
+    if (waCheck) v.set("wa_check", waCheck);
     return request("GET", "/api/leads?" + v.toString());
   },
   Counts: () => request("GET", "/api/leads/counts"),

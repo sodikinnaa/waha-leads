@@ -295,7 +295,7 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 			}
 			l, err = a.Store.GetLeadByPhone(ctx, n)
 		case req.GetString("search", "") != "":
-			list, err := a.Store.ListLeads(ctx, "", req.GetString("search", ""), store.Account{}, 20)
+			list, err := a.Store.ListLeads(ctx, "", req.GetString("search", ""), store.Account{}, "", 20)
 			if err != nil {
 				return errResult(err)
 			}
@@ -341,16 +341,18 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 
 	// list_leads
 	s.AddTool(mcp.NewTool("list_leads",
-		mcp.WithDescription("Daftar leads, terbaru diubah dulu. Filter opsional: status, kata kunci nama/nomor, dan nomor WA yang memegang "+
+		mcp.WithDescription("Daftar leads, terbaru diubah dulu. Filter opsional: status, kata kunci nama/nomor, status nomor WA (wa_check), dan nomor WA yang memegang "+
 			"(wa_server/wa_session; session \"-\" = belum dipegang nomor mana pun). Hasilnya juga jumlah leads per nomor WA. "+
 			"Untuk tahu nomor HP dari tiap sesi, pakai list_accounts."),
 		mcp.WithString("status", mcp.Enum(store.Statuses...)),
 		mcp.WithString("search", mcp.Description("Potongan nama atau nomor leads.")),
 		accServer, accSession,
+		mcp.WithString("wa_check", mcp.Description("Status nomor WA: ok = valid/terdaftar, invalid = tidak terdaftar, none = belum dicek (cek dengan check_numbers)."),
+			mcp.Enum("ok", "invalid", "none")),
 		mcp.WithNumber("limit", mcp.Description("Default 50, maksimal 500.")),
 		mcp.WithReadOnlyHintAnnotation(true),
 	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		list, err := a.Store.ListLeads(ctx, req.GetString("status", ""), req.GetString("search", ""), accountArg(req),
+		list, err := a.Store.ListLeads(ctx, req.GetString("status", ""), req.GetString("search", ""), accountArg(req), req.GetString("wa_check", ""),
 			clamp(req.GetInt("limit", 50), 1, 500))
 		if err != nil {
 			return errResult(err)

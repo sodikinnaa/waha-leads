@@ -47,6 +47,7 @@ let leads: Lead[] = names.map((name, i) => {
     last_outbound_at: outH ? now - outH * H : 0,
     wa_server: inH || outH ? "vps1" : "",
     wa_session: inH || outH ? (i % 3 === 2 ? "nomor2" : "nomor1") : "",
+    wa_check: inH || outH ? "ok" : i % 7 === 3 ? "invalid" : i % 2 ? "ok" : "",
   };
 });
 
@@ -112,12 +113,13 @@ export const mockApi: Api = {
     loggedIn = false;
   },
   Accounts: () => wait(accounts, 400),
-  Leads: (status, q, server, session) =>
+  Leads: (status, q, server, session, waCheck) =>
     wait(
       leads.filter(
         (l) =>
           byAccount(l, server, session) &&
           (!status || l.status === status) &&
+          (!waCheck || (waCheck === "none" ? !l.wa_check : l.wa_check === waCheck)) &&
           (!q || l.name.toLowerCase().includes(q.toLowerCase()) || l.phone.includes(q)),
       ),
     ),

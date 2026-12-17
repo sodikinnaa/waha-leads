@@ -335,11 +335,19 @@ func (s *Store) ListFollowups(ctx context.Context, until string, acc Account, li
 }
 
 // ListLeads dengan filter status, kata kunci nama/nomor, dan nomor WA.
-func (s *Store) ListLeads(ctx context.Context, status, q string, acc Account, limit int) ([]Lead, error) {
+// waCheck: "" semua, "ok" terdaftar di WA, "invalid" tidak terdaftar, "none" belum dicek.
+func (s *Store) ListLeads(ctx context.Context, status, q string, acc Account, waCheck string, limit int) ([]Lead, error) {
 	where, args := []string{"1=1"}, []any{}
 	if status != "" {
 		where = append(where, "status = ?")
 		args = append(args, status)
+	}
+	switch waCheck {
+	case "ok", "invalid":
+		where = append(where, "wa_check = ?")
+		args = append(args, waCheck)
+	case "none":
+		where = append(where, "wa_check = ''")
 	}
 	if q != "" {
 		where = append(where, "(name LIKE ? OR phone LIKE ?)")

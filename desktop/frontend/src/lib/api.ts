@@ -67,6 +67,13 @@ export interface Template {
   body: string;
 }
 
+export const WA_CHECKS = [
+  { value: "", label: "Semua status WA" },
+  { value: "ok", label: "WA valid" },
+  { value: "invalid", label: "WA tidak valid" },
+  { value: "none", label: "WA belum dicek" },
+];
+
 export const TEMPLATE_VARS = ["{nama}", "{kategori}", "{alamat}", "{nomor}"];
 
 /** Sama dengan RenderTemplate di Go: isian kosong dihapus beserta spasinya. */
@@ -247,7 +254,8 @@ export interface Api {
   Login(baseUrl: string, username: string, password: string): Promise<{ expiresAt: string }>;
   Logout(): Promise<void>;
   Accounts(): Promise<Account[]>;
-  Leads(status: string, q: string, server: string, session: string): Promise<Lead[]>;
+  /** waCheck: "" semua, "ok" valid, "invalid" tidak valid, "none" belum dicek. */
+  Leads(status: string, q: string, server: string, session: string, waCheck: string): Promise<Lead[]>;
   Counts(): Promise<Record<string, number>>;
   Lead(id: number): Promise<LeadDetail>;
   UpdateLead(id: number, p: LeadPatch): Promise<Lead>;
