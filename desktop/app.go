@@ -195,9 +195,9 @@ func (a *App) Accounts() ([]Account, error) {
 	return out, a.call(http.MethodGet, "/api/accounts", nil, &out)
 }
 
-func (a *App) Leads(status, q, server, session string) ([]Lead, error) {
+func (a *App) Leads(status, q, server, session, waCheck string) ([]Lead, error) {
 	v := url.Values{}
-	for k, val := range map[string]string{"status": status, "q": q, "server": server, "session": session} {
+	for k, val := range map[string]string{"status": status, "q": q, "server": server, "session": session, "wa_check": waCheck} {
 		if val != "" {
 			v.Set(k, val)
 		}
