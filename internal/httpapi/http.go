@@ -310,6 +310,41 @@ func Handler(a *app.App) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, qr)
 	}))
+	// Kirim pesan dari dashboard: dua langkah seperti send_message di MCP
+	// (pratinjau + kode konfirmasi), dengan jeda kontak dingin yang sama.
+	mux.Handle("POST /api/messages/prepare", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ To, Text, Server, Session string }
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body tidak valid"})
+			return
+		}
+		prev, err := a.PrepareSend(r.Context(), in.Server, in.Session, in.To, in.Text)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, prev)
+	}))
+	mux.Handle("POST /api/messages/confirm", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Code string `json:"confirm_code"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body tidak valid"})
+			return
+		}
+		msg, p, err := a.ConfirmSend(r.Context(), strings.TrimSpace(in.Code))
+		if err != nil && msg == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		out := map[string]any{"sent": true, "server": p.Server, "session": p.Session, "to": p.ChatID, "message_id": msg.ID}
+		if err != nil {
+			out["warning"] = err.Error()
+		}
+		writeJSON(w, http.StatusOK, out)
+	}))
+
 	// Pasang / lepas webhook sistem ini di satu sesi. Lebih spesifik dari {action}.
 	mux.Handle("POST /api/sessions/{server}/{session}/webhook", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {

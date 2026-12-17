@@ -312,6 +312,38 @@ func (a *App) DeleteServer(name string) error {
 	return a.call(http.MethodDelete, "/api/servers/"+url.PathEscape(name), nil, nil)
 }
 
+// ---- Kirim pesan ----
+
+type SendPreview struct {
+	ConfirmCode string `json:"confirm_code"`
+	Server      string `json:"server"`
+	Session     string `json:"session"`
+	To          string `json:"to"`
+	Text        string `json:"text"`
+	Cold        bool   `json:"cold"`
+	ExpiresAt   string `json:"expires_at"`
+	Note        string `json:"note"`
+}
+
+type SendResult struct {
+	Sent    bool   `json:"sent"`
+	Server  string `json:"server"`
+	Session string `json:"session"`
+	To      string `json:"to"`
+	Warning string `json:"warning,omitempty"`
+}
+
+func (a *App) PrepareMessage(to, text, server, session string) (*SendPreview, error) {
+	var out SendPreview
+	return &out, a.call(http.MethodPost, "/api/messages/prepare",
+		map[string]string{"to": to, "text": text, "server": server, "session": session}, &out)
+}
+
+func (a *App) ConfirmMessage(code string) (*SendResult, error) {
+	var out SendResult
+	return &out, a.call(http.MethodPost, "/api/messages/confirm", map[string]string{"confirm_code": code}, &out)
+}
+
 // ---- Akses MCP ----
 
 type McpEndpoint struct {

@@ -23,7 +23,7 @@ Harian:
 3. `read_chat`: isi percakapan dengan satu kontak
 4. `find_unreplied`: chat yang belum dibalas lebih dari N jam, di semua nomor
 5. `check_number`: cek nomor terdaftar di WhatsApp
-6. `send_message`: kirim teks, dua langkah (pratinjau + `confirm_code`), ada jeda untuk kontak yang belum pernah membalas. Tanpa `session`, dikirim dari nomor yang memegang leads tujuan
+6. `send_message`: kirim teks, dua langkah (pratinjau + `confirm_code`), ada jeda untuk kontak yang belum pernah membalas. Tujuan bisa `to` (nomor) atau `lead_id` (dari `list_leads`/`list_followups`). Tanpa `session`, dikirim dari nomor yang memegang leads tujuan. Pesan yang sama juga bisa dikirim dari dashboard: panel leads → Kirim WhatsApp (pratinjau dulu, lalu Kirim sekarang)
 7. `import_leads`: impor CSV (nama, nomor, kategori, alamat, sumber)
 8. `get_lead`: detail leads + riwayat chat
 9. `list_followups`: leads yang jadwal follow up-nya hari ini atau lewat, bisa difilter per nomor WA

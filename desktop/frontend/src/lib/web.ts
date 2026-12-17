@@ -122,4 +122,6 @@ export const webApi: Api = {
   UpdateServer: (name, input) => request("PUT", `/api/servers/${enc(name)}`, input),
   DeleteServer: (name) => request("DELETE", `/api/servers/${enc(name)}`),
   McpInfo: () => request("GET", "/api/mcp"),
+  PrepareMessage: (to, text, server, session) => request("POST", "/api/messages/prepare", { to, text, server, session }),
+  ConfirmMessage: (code) => request("POST", "/api/messages/confirm", { confirm_code: code }),
 };

@@ -4,6 +4,7 @@ import { api, STATUSES, type Account, type Lead, type LeadDetail, type Status } 
 import { accountLabel } from "@/lib/accounts";
 import { useGuard } from "@/lib/session";
 import { addDays, formatDateTime, formatPhone, todayWIB } from "@/lib/utils";
+import { SendBox } from "./send-box";
 import { Button } from "./ui/button";
 import { Input, Label, NativeSelect, Textarea } from "./ui/input";
 
@@ -24,19 +25,24 @@ export function LeadPanel({
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
+  const [reload, setReload] = useState(0);
 
+  // Pindah leads: kosongkan dulu. Muat ulang (setelah kirim pesan): tampilan lama tetap.
   useEffect(() => {
-    let alive = true;
     setDetail(null);
     setError("");
     setNote("");
+  }, [id]);
+
+  useEffect(() => {
+    let alive = true;
     guard(api.Lead(id))
       .then((d) => alive && setDetail(d))
       .catch((e) => alive && setError(String(e)));
     return () => {
       alive = false;
     };
-  }, [id, guard]);
+  }, [id, guard, reload]);
 
   async function save(patch: Parameters<typeof api.UpdateLead>[1]) {
     setSaving(true);
@@ -189,6 +195,8 @@ export function LeadPanel({
               </ul>
             )}
           </div>
+
+          <SendBox lead={l} accounts={accounts} onSent={() => setReload((n) => n + 1)} />
 
           <div className="px-4 py-3">
             <div className="mb-2 text-sm font-medium text-ink-2">Riwayat chat</div>

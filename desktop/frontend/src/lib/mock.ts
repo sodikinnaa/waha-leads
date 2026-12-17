@@ -175,6 +175,23 @@ export const mockApi: Api = {
         : a,
     );
   },
+  PrepareMessage: async (to, text, server, session) => {
+    await wait(null, 400);
+    if (!text.trim()) throw "isi pesan kosong";
+    const lead = leads.find((l) => l.phone === to);
+    const s = session || lead?.wa_session;
+    if (!s) throw "sebutkan session (nomor pengirim); lihat list_accounts. Leads ini belum dipegang nomor mana pun";
+    const cold = !lead?.last_inbound_at;
+    return {
+      confirm_code: "contoh123", server: server || lead?.wa_server || "vps1", session: s, to: to + "@c.us", text, cold,
+      expires_at: new Date(Date.now() + 600_000).toISOString(),
+      note: cold ? "Kontak ini belum pernah membalas. Setelah terkirim, nomor ini harus menunggu 1h0m0s sebelum chat kontak baru lagi." : "Kontak ini sudah pernah membalas, jadi tidak kena jeda.",
+    };
+  },
+  ConfirmMessage: async () => {
+    await wait(null, 500);
+    return { sent: true, server: "vps1", session: "nomor1", to: "" };
+  },
   McpInfo: () =>
     wait({
       endpoints: [

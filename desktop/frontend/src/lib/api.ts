@@ -115,6 +115,27 @@ export interface ServerSaved {
   sessions: number;
 }
 
+/** Pratinjau pesan: belum terkirim sampai ConfirmMessage dipanggil dengan kodenya. */
+export interface SendPreview {
+  confirm_code: string;
+  server: string;
+  session: string;
+  to: string;
+  text: string;
+  /** true = kontak belum pernah membalas (kena jeda per nomor). */
+  cold: boolean;
+  expires_at: string;
+  note: string;
+}
+
+export interface SendResult {
+  sent: boolean;
+  server: string;
+  session: string;
+  to: string;
+  warning?: string;
+}
+
 export interface McpEndpoint {
   kind: "daily" | "admin";
   url: string;
@@ -145,6 +166,9 @@ export interface Api {
   UpdateServer(name: string, input: ServerInput): Promise<ServerSaved>;
   DeleteServer(name: string): Promise<void>;
   McpInfo(): Promise<McpInfo>;
+  /** session kosong = nomor yang memegang leads tujuan. */
+  PrepareMessage(to: string, text: string, server: string, session: string): Promise<SendPreview>;
+  ConfirmMessage(code: string): Promise<SendResult>;
 }
 
 declare global {
