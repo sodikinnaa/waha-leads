@@ -1337,3 +1337,45 @@ func TestRenderTemplateTool(t *testing.T) {
 		t.Fatalf("template tidak ada: %s", text)
 	}
 }
+
+// URL connector claude.ai: token di path. Harian tidak bisa membuka admin,
+// token salah 404, hasil sama dengan header Bearer.
+func TestMCPConnectorURL(t *testing.T) {
+	e := setup(t)
+	post := func(path string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest("POST", e.srv.URL+path, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	count := func(body string) int { return strings.Count(body, `"inputSchema"`) }
+	if code, body := post("/mcp/k/token-harian"); code != 200 || count(body) != 17 {
+		t.Fatalf("harian lewat URL: %d, %d tools", code, count(body))
+	}
+	if code, body := post("/mcp/admin/k/token-admin"); code != 200 || count(body) != 23 {
+		t.Fatalf("admin lewat URL: %d, %d tools", code, count(body))
+	}
+	for _, p := range []string{"/mcp/admin/k/token-harian", "/mcp/k/salah", "/mcp/admin/k/", "/mcp/k/"} {
+		if code, _ := post(p); code != 404 {
+			t.Fatalf("%s harus 404, dapat %d", p, code)
+		}
+	}
+	call := adminLogin(t, e)
+	var info struct {
+		Endpoints []struct {
+			Kind         string
+			ConnectorURL string `json:"connector_url"`
+		}
+	}
+	call("GET", "/api/mcp", nil, &info)
+	if len(info.Endpoints) != 2 || !strings.HasSuffix(info.Endpoints[1].ConnectorURL, "/mcp/admin/k/token-admin") {
+		t.Fatalf("connector_url: %+v", info)
+	}
+}

@@ -68,6 +68,14 @@ function EndpointCard({ ep }: { ep: McpEndpoint }) {
       <div className="space-y-3">
         <Field label="URL" value={ep.url} shown={ep.url} copyLabel="Salin URL" />
         <Field label="Token (header Authorization: Bearer …)" value={ep.token} shown={reveal ? ep.token : masked} copyLabel="Salin token" />
+        {ep.connector_url && (
+          <Field
+            label="URL connector claude.ai (Settings → Connectors → tambah custom connector; token sudah di dalam URL, jangan dibagikan)"
+            value={ep.connector_url}
+            shown={reveal ? ep.connector_url : ep.connector_url.replace(ep.token, masked)}
+            copyLabel="Salin URL connector"
+          />
+        )}
         <div>
           <div className="mb-1 text-sm text-ink-3">Perintah Claude Code</div>
           <div className="flex items-start gap-2">

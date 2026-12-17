@@ -49,6 +49,21 @@ func Handler(a *app.App) http.Handler {
 		return eq(tok, a.Cfg.MCPAdminToken) || a.Store.ValidAdminSession(r.Context(), tok)
 	}, admin))
 
+	// Untuk connector claude.ai (Settings > Connectors), yang tidak bisa
+	// mengirim header Authorization: token ada di path URL. Token salah = 404
+	// (bukan 401) supaya klien tidak mencoba login OAuth.
+	inPath := func(token func() string, h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !eq(r.PathValue("token"), token()) {
+				http.NotFound(w, r)
+				return
+			}
+			h.ServeHTTP(w, r)
+		})
+	}
+	mux.Handle("/mcp/k/{token}", inPath(func() string { return a.Cfg.MCPToken }, daily))
+	mux.Handle("/mcp/admin/k/{token}", inPath(func() string { return a.Cfg.MCPAdminToken }, admin))
+
 	mux.HandleFunc("POST /webhook/waha/{server}", func(w http.ResponseWriter, r *http.Request) {
 		if !eq(r.URL.Query().Get("secret"), a.Cfg.WebhookSecret) {
 			http.Error(w, "forbidden", http.StatusForbidden)
@@ -237,8 +252,8 @@ func Handler(a *app.App) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, map[string]any{
 			"endpoints": []map[string]string{
-				{"kind": "daily", "url": base + "/mcp", "token": a.Cfg.MCPToken},
-				{"kind": "admin", "url": base + "/mcp/admin", "token": a.Cfg.MCPAdminToken},
+				{"kind": "daily", "url": base + "/mcp", "token": a.Cfg.MCPToken, "connector_url": base + "/mcp/k/" + a.Cfg.MCPToken},
+				{"kind": "admin", "url": base + "/mcp/admin", "token": a.Cfg.MCPAdminToken, "connector_url": base + "/mcp/admin/k/" + a.Cfg.MCPAdminToken},
 			},
 		})
 	}))

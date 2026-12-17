@@ -288,8 +288,8 @@ export const mockApi: Api = {
   McpInfo: () =>
     wait({
       endpoints: [
-        { kind: "daily" as const, url: "https://leads.contoh.id/mcp", token: "contoh-token-harian-0123456789abcdef" },
-        { kind: "admin" as const, url: "https://leads.contoh.id/mcp/admin", token: "contoh-token-admin-fedcba9876543210" },
+        { kind: "daily" as const, url: "https://leads.contoh.id/mcp", token: "contoh-token-harian-0123456789abcdef", connector_url: "https://leads.contoh.id/mcp/k/contoh-token-harian-0123456789abcdef" },
+        { kind: "admin" as const, url: "https://leads.contoh.id/mcp/admin", token: "contoh-token-admin-fedcba9876543210", connector_url: "https://leads.contoh.id/mcp/admin/k/contoh-token-admin-fedcba9876543210" },
       ],
     }),
 };

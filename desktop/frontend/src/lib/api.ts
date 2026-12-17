@@ -253,6 +253,8 @@ export interface McpEndpoint {
   kind: "daily" | "admin";
   url: string;
   token: string;
+  /** URL dengan token di dalamnya, untuk connector claude.ai. */
+  connector_url?: string;
 }
 
 export interface McpInfo {
