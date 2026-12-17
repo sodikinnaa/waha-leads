@@ -1166,3 +1166,95 @@ func TestLeadsWACheckFilter(t *testing.T) {
 		t.Fatalf("MCP list_leads wa_check: %s", text)
 	}
 }
+
+// Label + pesan auto kirim satu baris dengan nomornya: dari CSV (kolom pesan /
+// template), diisi untuk nomor lama yang masih kosong, difilter, dan lewat MCP.
+func TestLabelAndDraftFromCSV(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.app.Store.SaveTemplate(ctx, store.Template{Name: "Sapaan Laundry", Body: "Halo Kak {nama}, laundry-nya sudah pakai aplikasi?"})
+	e.app.Store.ImportLeads(ctx, []store.Lead{{Phone: "6284444444444", Name: "Lama"}})
+	call := adminLogin(t, e)
+
+	csv := "nama,nomor,label,pesan,template\n" +
+		"Bimbel A,0822-2222-2222,Bimbel,Halo Kak {nama} dari {kategori},\n" +
+		"Laundry B,6283333333333,laundry,,sapaan laundry\n" +
+		"Toko C,6285555555555,,,Tidak Ada\n" +
+		"Lama,6284444444444,Bimbel,Pesan untuk lama,\n"
+	var res struct {
+		Inserted, Duplicates, Updated int
+		Invalid                       []string
+	}
+	if code := call("POST", "/api/leads/import", map[string]string{"csv": csv}, &res); code != 200 {
+		t.Fatalf("impor: %d", code)
+	}
+	if res.Inserted != 3 || res.Duplicates != 1 || res.Updated != 1 || len(res.Invalid) != 1 || !strings.Contains(res.Invalid[0], "Tidak Ada") {
+		t.Fatalf("hasil impor: %+v", res)
+	}
+	get := func(p string) *store.Lead {
+		l, err := e.app.Store.GetLeadByPhone(ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	if l := get("6282222222222"); l.Category != "Bimbel" || l.Draft != "Halo Kak Bimbel A dari Bimbel" {
+		t.Fatalf("kolom pesan: %+v", l)
+	}
+	if l := get("6283333333333"); l.Draft != "Halo Kak Laundry B, laundry-nya sudah pakai aplikasi?" {
+		t.Fatalf("kolom template: %q", l.Draft)
+	}
+	if l := get("6284444444444"); l.Category != "Bimbel" || l.Draft != "Pesan untuk lama" || l.Name != "Lama" {
+		t.Fatalf("nomor lama harus diisi yang kosong saja: %+v", l)
+	}
+	// Impor ulang tidak menimpa label/pesan yang sudah ada.
+	call("POST", "/api/leads/import", map[string]string{"csv": "nomor,label,pesan\n6282222222222,Kursus,Lain\n"}, &res)
+	if l := get("6282222222222"); l.Category != "Bimbel" || l.Draft != "Halo Kak Bimbel A dari Bimbel" || res.Updated != 0 {
+		t.Fatalf("impor ulang tidak boleh menimpa: %+v %+v", l, res)
+	}
+
+	// Filter label (tanpa beda huruf besar/kecil) dan daftar label.
+	var list []store.Lead
+	call("GET", "/api/leads?label=bimbel", nil, &list)
+	if len(list) != 2 {
+		t.Fatalf("label bimbel harus 2, dapat %d", len(list))
+	}
+	call("GET", "/api/leads?label=-", nil, &list)
+	if len(list) != 1 || list[0].Phone != "6285555555555" {
+		t.Fatalf("belum berlabel: %+v", list)
+	}
+	var labels []store.LabelCount
+	call("GET", "/api/leads/labels", nil, &labels)
+	if len(labels) != 3 || labels[0].Label != "Bimbel" || labels[0].Total != 2 {
+		t.Fatalf("labels: %+v", labels)
+	}
+
+	// Ubah label & pesan lewat API dan MCP.
+	c := get("6285555555555")
+	var l store.Lead
+	call("PATCH", fmt.Sprintf("/api/leads/%d", c.ID), map[string]string{"label": "Toko"}, &l)
+	if l.Category != "Toko" {
+		t.Fatalf("PATCH label: %+v", l)
+	}
+	_, r := e.callTool(t, "/mcp", "token-harian", "update_lead", map[string]any{"id": c.ID, "label": "Laundry", "draft": "Halo {nama}"})
+	if text, isErr := resultText(t, r); isErr || !strings.Contains(text, `"category": "Laundry"`) {
+		t.Fatalf("MCP update_lead label: %s", text)
+	}
+	_, r = e.callTool(t, "/mcp", "token-harian", "list_leads", map[string]any{"label": "laundry"})
+	if text, _ := resultText(t, r); !strings.Contains(text, `"count": 2`) || !strings.Contains(text, `"per_label"`) {
+		t.Fatalf("MCP list_leads label: %s", text)
+	}
+	// set_lead_draft hanya untuk label tertentu.
+	_, r = e.callTool(t, "/mcp", "token-harian", "set_lead_draft", map[string]any{"text": "Promo bimbel {nama}", "label": "bimbel"})
+	if text, _ := resultText(t, r); !strings.Contains(text, `"updated": 2`) {
+		t.Fatalf("set_lead_draft label: %s", text)
+	}
+	if get("6283333333333").Draft == "Promo bimbel Laundry B" {
+		t.Fatal("leads label lain tidak boleh berubah")
+	}
+	// MCP import_leads dengan kolom yang sama.
+	_, r = e.callTool(t, "/mcp", "token-harian", "import_leads", map[string]any{"csv": "nama,nomor,label,template\nKursus D,6286666666666,Kursus,Sapaan Laundry\n"})
+	if text, _ := resultText(t, r); !strings.Contains(text, `"inserted": 1`) || get("6286666666666").Draft == "" {
+		t.Fatalf("MCP import_leads: %s", text)
+	}
+}

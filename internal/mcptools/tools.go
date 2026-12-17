@@ -256,8 +256,9 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 
 	// 7. import_leads
 	s.AddTool(mcp.NewTool("import_leads",
-		mcp.WithDescription("Masukkan daftar leads dari teks CSV dengan baris judul. Kolom dikenali: nama, nomor, kategori, alamat, sumber "+
-			"(juga name/phone/category/address/source). Nomor yang sudah ada dilewati."),
+		mcp.WithDescription("Masukkan daftar leads dari teks CSV dengan baris judul. Kolom dikenali: nama, nomor, label (atau kategori), alamat, sumber, "+
+			"pesan (teks pesan auto kirim, boleh memakai {nama} dst.), template (nama template tersimpan; dipakai kalau pesan kosong). "+
+			"Nomor yang sudah ada tidak ditimpa, tapi label dan pesan yang masih kosong diisi. Tunjukkan isi pesan ke pemilik sebelum impor."),
 		mcp.WithString("csv", mcp.Required(), mcp.Description("Isi CSV, baris pertama judul kolom.")),
 		mcp.WithString("source", mcp.Description("Sumber default kalau kolom sumber kosong, misalnya google_maps.")),
 	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -265,11 +266,11 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 		if err != nil {
 			return errResult(err)
 		}
-		res, err := a.Store.ImportLeads(ctx, leads)
+		res, warn, err := a.ImportLeads(ctx, leads)
 		if err != nil {
 			return errResult(err)
 		}
-		return jsonResult(map[string]any{"inserted": res.Inserted, "duplicates": res.Duplicates, "invalid": invalid})
+		return jsonResult(map[string]any{"inserted": res.Inserted, "duplicates": res.Duplicates, "updated": res.Updated, "invalid": append(invalid, warn...)})
 	})
 
 	// 8. get_lead
@@ -295,7 +296,7 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 			}
 			l, err = a.Store.GetLeadByPhone(ctx, n)
 		case req.GetString("search", "") != "":
-			list, err := a.Store.ListLeads(ctx, "", req.GetString("search", ""), store.Account{}, "", 20)
+			list, err := a.Store.ListLeads(ctx, store.LeadFilter{Q: req.GetString("search", "")}, 20)
 			if err != nil {
 				return errResult(err)
 			}
@@ -341,7 +342,7 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 
 	// list_leads
 	s.AddTool(mcp.NewTool("list_leads",
-		mcp.WithDescription("Daftar leads, terbaru diubah dulu. Filter opsional: status, kata kunci nama/nomor, status nomor WA (wa_check), dan nomor WA yang memegang "+
+		mcp.WithDescription("Daftar leads, terbaru diubah dulu. Filter opsional: status, kata kunci nama/nomor, label (bimbel, laundry, ...), status nomor WA (wa_check), dan nomor WA yang memegang "+
 			"(wa_server/wa_session; session \"-\" = belum dipegang nomor mana pun). Hasilnya juga jumlah leads per nomor WA. "+
 			"Untuk tahu nomor HP dari tiap sesi, pakai list_accounts."),
 		mcp.WithString("status", mcp.Enum(store.Statuses...)),
@@ -349,10 +350,14 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 		accServer, accSession,
 		mcp.WithString("wa_check", mcp.Description("Status nomor WA: ok = valid/terdaftar, invalid = tidak terdaftar, none = belum dicek (cek dengan check_numbers)."),
 			mcp.Enum("ok", "invalid", "none")),
+		mcp.WithString("label", mcp.Description("Label leads (kategori usaha), mis. bimbel, laundry. \"-\" = belum berlabel. Daftar label ada di per_label.")),
 		mcp.WithNumber("limit", mcp.Description("Default 50, maksimal 500.")),
 		mcp.WithReadOnlyHintAnnotation(true),
 	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		list, err := a.Store.ListLeads(ctx, req.GetString("status", ""), req.GetString("search", ""), accountArg(req), req.GetString("wa_check", ""),
+		list, err := a.Store.ListLeads(ctx, store.LeadFilter{
+			Status: req.GetString("status", ""), Q: req.GetString("search", ""), Account: accountArg(req),
+			WACheck: req.GetString("wa_check", ""), Label: req.GetString("label", ""),
+		},
 			clamp(req.GetInt("limit", 50), 1, 500))
 		if err != nil {
 			return errResult(err)
@@ -361,18 +366,25 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 		if err != nil {
 			return errResult(err)
 		}
-		return jsonResult(map[string]any{"count": len(list), "leads": list, "per_number": per})
+		labels, err := a.Store.CountByLabel(ctx)
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonResult(map[string]any{"count": len(list), "leads": list, "per_number": per, "per_label": labels})
 	})
 
 	// 10. update_lead
 	s.AddTool(mcp.NewTool("update_lead",
-		mcp.WithDescription("Ubah status, catatan, tanggal follow up, atau nomor WA yang memegang sebuah leads. Status: "+strings.Join(store.Statuses, ", ")+". "+
+		mcp.WithDescription("Ubah status, catatan, tanggal follow up, label, pesan auto kirim, atau nomor WA yang memegang sebuah leads. Status: "+strings.Join(store.Statuses, ", ")+". "+
 			"Nomor WA juga terisi otomatis dari nomor yang terakhir chat dengan leads; isi wa_session untuk membagi leads ke nomor tertentu."),
 		mcp.WithNumber("id", mcp.Required(), mcp.Description("ID leads.")),
 		mcp.WithString("status", mcp.Enum(store.Statuses...)),
 		mcp.WithString("next_followup", mcp.Description("YYYY-MM-DD, atau string kosong untuk menghapus jadwal.")),
 		mcp.WithString("note", mcp.Description("Catatan baru, ditambahkan di bawah catatan lama dengan tanggal.")),
 		mcp.WithString("name", mcp.Description("Ganti nama leads.")),
+		mcp.WithString("label", mcp.Description("Label leads (kategori usaha), mis. bimbel, laundry. String kosong = hapus label.")),
+		mcp.WithString("draft", mcp.Description("Pesan auto kirim leads ini (hanya calon leads yang belum pernah dikirimi). String kosong = keluarkan dari antrian. "+
+			"Tunjukkan isinya ke pemilik dulu.")),
 		mcp.WithString("wa_server", mcp.Description("Server nomor WA pemegang; boleh kosong kalau hanya satu server.")),
 		mcp.WithString("wa_session", mcp.Description("Sesi nomor WA pemegang (lihat list_accounts). String \"-\" = kosongkan.")),
 	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -400,6 +412,12 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 		}
 		if v, ok := args["name"].(string); ok && v != "" {
 			u.Name = &v
+		}
+		if v, ok := args["label"].(string); ok {
+			u.Category = &v
+		}
+		if v, ok := args["draft"].(string); ok {
+			u.Draft = &v
 		}
 		l, err := a.Store.UpdateLead(ctx, int64(req.GetInt("id", 0)), u)
 		if errors.Is(err, store.ErrNotFound) {
@@ -554,7 +572,9 @@ func ParseLeadsCSV(text, defaultSource string) ([]store.Lead, []string, error) {
 	aliases := map[string][]string{
 		"name":     {"nama", "name", "nama_usaha", "nama usaha", "usaha", "bisnis"},
 		"phone":    {"nomor", "phone", "no_hp", "no hp", "telepon", "telp", "whatsapp", "wa", "hp", "nomor_wa"},
-		"category": {"kategori", "category", "jenis"},
+		"category": {"label", "kategori", "category", "jenis"},
+		"draft":    {"pesan", "pesan_wa", "pesan wa", "message", "draft"},
+		"template": {"template", "nama_template", "nama template"},
 		"address":  {"alamat", "address", "lokasi"},
 		"source":   {"sumber", "source"},
 	}
@@ -606,7 +626,7 @@ func ParseLeadsCSV(text, defaultSource string) ([]store.Lead, []string, error) {
 			src = defaultSource
 		}
 		out = append(out, store.Lead{Phone: n, Name: get(rec, "name"), Category: get(rec, "category"),
-			Address: get(rec, "address"), Source: src})
+			Address: get(rec, "address"), Source: src, Draft: get(rec, "draft"), TemplateName: get(rec, "template")})
 	}
 	return out, invalid, nil
 }

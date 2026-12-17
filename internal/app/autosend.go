@@ -303,3 +303,38 @@ func (a *App) autoSendOne(ctx context.Context, n store.Account) bool {
 	}
 	return false
 }
+
+// ImportLeads: impor dari CSV. Kolom template diganti isi template tersimpan
+// (kalau kolom pesan kosong), lalu pesan diisi per leads ({nama} dst.).
+// Pesan hanya disimpan untuk leads baru atau calon leads yang pesannya kosong.
+func (a *App) ImportLeads(ctx context.Context, leads []store.Lead) (store.ImportResult, []string, error) {
+	tpls, err := a.Store.ListTemplates(ctx)
+	if err != nil {
+		return store.ImportResult{}, nil, err
+	}
+	byName := map[string]string{}
+	for _, t := range tpls {
+		byName[strings.ToLower(t.Name)] = t.Body
+	}
+	var warn []string
+	missing := map[string]bool{}
+	for i := range leads {
+		l := &leads[i]
+		if l.Draft == "" && l.TemplateName != "" {
+			body, ok := byName[strings.ToLower(strings.TrimSpace(l.TemplateName))]
+			if !ok {
+				if !missing[l.TemplateName] {
+					missing[l.TemplateName] = true
+					warn = append(warn, fmt.Sprintf("template %q tidak ditemukan; pesan untuk leads dengan template ini dikosongkan", l.TemplateName))
+				}
+				continue
+			}
+			l.Draft = body
+		}
+		if l.Draft != "" {
+			l.Draft = RenderTemplate(l.Draft, l)
+		}
+	}
+	res, err := a.Store.ImportLeads(ctx, leads)
+	return res, warn, err
+}

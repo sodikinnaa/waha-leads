@@ -87,6 +87,7 @@ func registerAutoSendDaily(s *server.MCPServer, a *app.App) {
 		mcp.WithNumber("template_id", mcp.Description("Template dari list_templates.")),
 		mcp.WithString("text", mcp.Description("Teks pesan (kalau tanpa template). Boleh memakai {nama} dst.")),
 		mcp.WithBoolean("only_empty", mcp.Description("true = jangan timpa leads yang sudah punya pesan.")),
+		mcp.WithString("label", mcp.Description("Hanya calon leads berlabel ini, mis. bimbel. \"-\" = belum berlabel.")),
 		accServer, accSession,
 	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		tid, text, leadIDs := int64(req.GetInt("template_id", 0)), req.GetString("text", ""), ids(req, "lead_ids")
@@ -103,7 +104,7 @@ func registerAutoSendDaily(s *server.MCPServer, a *app.App) {
 			}
 			return jsonResult(map[string]any{"cleared": n})
 		}
-		n, err := a.ApplyDrafts(ctx, tid, text, store.DraftTarget{IDs: leadIDs, Account: accountArg(req), OnlyEmpty: req.GetBool("only_empty", false)})
+		n, err := a.ApplyDrafts(ctx, tid, text, store.DraftTarget{IDs: leadIDs, Account: accountArg(req), OnlyEmpty: req.GetBool("only_empty", false), Label: req.GetString("label", "")})
 		if err != nil {
 			return errResult(err)
 		}

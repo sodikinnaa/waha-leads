@@ -63,15 +63,15 @@ func TestLeadAccountFollowsLatestMessage(t *testing.T) {
 	}
 
 	// Filter per nomor.
-	got, _ := s.ListLeads(ctx, "", "", Account{Session: "nomor1"}, "", 50)
+	got, _ := s.ListLeads(ctx, LeadFilter{Account: Account{Session: "nomor1"}}, 50)
 	if len(got) != 1 || got[0].Phone != "6289999" {
 		t.Fatalf("filter nomor1: %+v", got)
 	}
-	got, _ = s.ListLeads(ctx, "", "", Account{Server: "vps2", Session: "nomor2"}, "", 50)
+	got, _ = s.ListLeads(ctx, LeadFilter{Account: Account{Server: "vps2", Session: "nomor2"}}, 50)
 	if len(got) != 1 || got[0].Phone != "6281111" {
 		t.Fatalf("filter vps2/nomor2: %+v", got)
 	}
-	got, _ = s.ListLeads(ctx, "", "", Account{Session: "-"}, "", 50)
+	got, _ = s.ListLeads(ctx, LeadFilter{Account: Account{Session: "-"}}, 50)
 	if len(got) != 1 || got[0].Phone != "6282222" {
 		t.Fatalf("filter belum dipegang: %+v", got)
 	}

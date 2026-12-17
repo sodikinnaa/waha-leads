@@ -96,6 +96,7 @@ export interface DraftInput {
   server?: string;
   session?: string;
   only_empty?: boolean;
+  label?: string;
 }
 
 export interface AutoSendConfig {
@@ -182,11 +183,20 @@ export interface LeadPatch {
   wa_session?: string;
   /** "" = keluarkan dari antrian auto kirim. */
   draft?: string;
+  /** Label leads (kategori usaha); "" = hapus. */
+  label?: string;
+}
+
+export interface LabelCount {
+  label: string;
+  total: number;
 }
 
 export interface ImportResult {
   inserted: number;
   duplicates: number;
+  /** Nomor lama yang diisi label/pesan yang tadinya kosong. */
+  updated?: number;
   invalid: string[];
   fileName: string;
 }
@@ -255,7 +265,9 @@ export interface Api {
   Logout(): Promise<void>;
   Accounts(): Promise<Account[]>;
   /** waCheck: "" semua, "ok" valid, "invalid" tidak valid, "none" belum dicek. */
-  Leads(status: string, q: string, server: string, session: string, waCheck: string): Promise<Lead[]>;
+  /** label: "" semua, "-" belum berlabel. */
+  Leads(status: string, q: string, server: string, session: string, waCheck: string, label: string): Promise<Lead[]>;
+  Labels(): Promise<LabelCount[]>;
   Counts(): Promise<Record<string, number>>;
   Lead(id: number): Promise<LeadDetail>;
   UpdateLead(id: number, p: LeadPatch): Promise<Lead>;

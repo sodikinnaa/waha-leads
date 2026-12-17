@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, STATUSES, type Account, type Lead, type LeadDetail, type Status } from "@/lib/api";
 import { accountLabel } from "@/lib/accounts";
+import { useLabels } from "@/lib/labels";
 import { useGuard } from "@/lib/session";
 import { addDays, formatDateTime, formatPhone, todayWIB } from "@/lib/utils";
 import { DraftBox } from "./draft-box";
@@ -28,6 +29,8 @@ export function LeadPanel({
   const [saving, setSaving] = useState(false);
   const [reload, setReload] = useState(0);
   const [checking, setChecking] = useState(false);
+  const { labels } = useLabels();
+  const [label, setLabel] = useState("");
 
   // Pindah leads: kosongkan dulu. Muat ulang (setelah kirim pesan): tampilan lama tetap.
   useEffect(() => {
@@ -35,6 +38,7 @@ export function LeadPanel({
     setError("");
     setNote("");
   }, [id]);
+  useEffect(() => setLabel(detail?.lead.category ?? ""), [detail?.lead.category]);
 
   useEffect(() => {
     let alive = true;
@@ -142,6 +146,33 @@ export function LeadPanel({
                 disabled={saving}
                 onChange={(e) => save({ next_followup: e.target.value })}
               />
+            </div>
+            <div className="col-span-2">
+              <Label htmlFor="label">Label leads</Label>
+              <form
+                className="flex gap-1.5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (label.trim() !== l.category) save({ label: label.trim() });
+                }}
+              >
+                <Input
+                  id="label"
+                  list="label-options"
+                  placeholder="Contoh: Bimbel, Laundry, Kursus"
+                  value={label}
+                  disabled={saving}
+                  onChange={(e) => setLabel(e.target.value)}
+                  onBlur={() => label.trim() !== l.category && save({ label: label.trim() })}
+                />
+                <datalist id="label-options">
+                  {labels
+                    .filter((x) => x.label)
+                    .map((x) => (
+                      <option key={x.label} value={x.label} />
+                    ))}
+                </datalist>
+              </form>
             </div>
             <div className="col-span-2">
               <Label htmlFor="wa">Dipegang nomor WA</Label>

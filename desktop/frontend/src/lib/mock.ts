@@ -113,16 +113,22 @@ export const mockApi: Api = {
     loggedIn = false;
   },
   Accounts: () => wait(accounts, 400),
-  Leads: (status, q, server, session, waCheck) =>
+  Leads: (status, q, server, session, waCheck, label) =>
     wait(
       leads.filter(
         (l) =>
           byAccount(l, server, session) &&
           (!status || l.status === status) &&
           (!waCheck || (waCheck === "none" ? !l.wa_check : l.wa_check === waCheck)) &&
+          (!label || (label === "-" ? !l.category : l.category.toLowerCase() === label.toLowerCase())) &&
           (!q || l.name.toLowerCase().includes(q.toLowerCase()) || l.phone.includes(q)),
       ),
     ),
+  Labels: () => {
+    const m = new Map<string, number>();
+    leads.forEach((l) => m.set(l.category, (m.get(l.category) ?? 0) + 1));
+    return wait([...m].map(([label, total]) => ({ label, total })).sort((a, b) => b.total - a.total));
+  },
   Counts: () => {
     const c: Record<string, number> = { belum_dichat: 0, sudah_dichat: 0, membalas: 0, minat: 0, tidak_minat: 0, deal: 0 };
     leads.forEach((l) => c[l.status]++);
@@ -140,6 +146,7 @@ export const mockApi: Api = {
       if (p.status) n.status = p.status;
       if (p.next_followup !== undefined) n.next_followup = p.next_followup;
       if (p.name) n.name = p.name;
+      if (p.label !== undefined) n.category = p.label.trim();
       if (p.wa_session !== undefined) [n.wa_server, n.wa_session] = [p.wa_server ?? "", p.wa_session];
       if (p.draft !== undefined) {
         if (p.draft && !queueable(n)) throw "pesan auto kirim hanya untuk calon leads (status belum_dichat) yang belum pernah dikirimi";
@@ -158,7 +165,7 @@ export const mockApi: Api = {
         .filter((l) => l.next_followup && l.next_followup <= today && l.status !== "deal" && l.status !== "tidak_minat")
         .sort((a, b) => a.next_followup.localeCompare(b.next_followup)),
     ),
-  ImportCSVFile: () => wait({ inserted: 12, duplicates: 3, invalid: ["baris 7: nomor tidak valid: \"123\""], fileName: "leads-kemiling.csv" }, 600),
+  ImportCSVFile: () => wait({ inserted: 12, duplicates: 3, updated: 2, invalid: ["baris 7: nomor tidak valid: \"123\""], fileName: "leads-kemiling.csv" }, 600),
   CreateSession: async (server, session) => {
     accounts = [...accounts, { server, session, status: "SCAN_QR_CODE", phone: "", push_name: "", error: "" }];
   },
@@ -241,6 +248,7 @@ export const mockApi: Api = {
     leads = leads.map((l) => {
       if (!queueable(l) || (input.lead_ids?.length && !input.lead_ids.includes(l.id)) || (input.only_empty && l.draft)) return l;
       if (input.session === "-" ? l.wa_session : input.session && l.wa_session !== input.session) return l;
+      if (input.label && (input.label === "-" ? l.category : l.category.toLowerCase() !== input.label.toLowerCase())) return l;
       updated++;
       return { ...l, draft: renderTemplate(body, l), auto_error: "" };
     });

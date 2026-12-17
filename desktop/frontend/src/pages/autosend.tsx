@@ -5,6 +5,7 @@ import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { Input, Label, NativeSelect } from "@/components/ui/input";
 import { accountLabel, useAccounts } from "@/lib/accounts";
 import { api, type AutoSendConfig, type AutoSendStatus, type CheckReport, type Template } from "@/lib/api";
+import { LabelFilterSelect, useLabels } from "@/lib/labels";
 import { useGuard } from "@/lib/session";
 import { formatPhone } from "@/lib/utils";
 
@@ -242,6 +243,8 @@ function DraftsCard({ onDone }: { onDone: () => void }) {
   const [tid, setTid] = useState(0);
   const [holder, setHolder] = useState("");
   const [onlyEmpty, setOnlyEmpty] = useState(true);
+  const [label, setLabel] = useState("");
+  const { labels } = useLabels();
   const [result, setResult] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -260,7 +263,7 @@ function DraftsCard({ onDone }: { onDone: () => void }) {
     try {
       const i = holder.indexOf("/");
       const r = await guard(
-        api.ApplyDrafts({ template_id: tid, only_empty: onlyEmpty, server: i > 0 ? holder.slice(0, i) : "", session: i > 0 ? holder.slice(i + 1) : holder }),
+        api.ApplyDrafts({ template_id: tid, only_empty: onlyEmpty, label, server: i > 0 ? holder.slice(0, i) : "", session: i > 0 ? holder.slice(i + 1) : holder }),
       );
       setResult(`Pesan diisi ke ${r.updated} calon leads.`);
       onDone();
@@ -300,6 +303,10 @@ function DraftsCard({ onDone }: { onDone: () => void }) {
                 ))}
               </NativeSelect>
             </div>
+          </div>
+          <div className="mt-2">
+            <Label htmlFor="dr-label">Label</Label>
+            <LabelFilterSelect className="w-full" labels={labels} value={label} onChange={setLabel} allLabel="Semua label" />
           </div>
           <label className="mt-2 flex items-center gap-2 text-sm">
             <input type="checkbox" checked={onlyEmpty} onChange={(e) => setOnlyEmpty(e.target.checked)} />

@@ -176,11 +176,13 @@ type LeadPatch struct {
 	WAServer     *string `json:"wa_server,omitempty"`
 	WASession    *string `json:"wa_session,omitempty"`
 	Draft        *string `json:"draft,omitempty"`
+	Label        *string `json:"label,omitempty"`
 }
 
 type ImportResult struct {
 	Inserted   int      `json:"inserted"`
 	Duplicates int      `json:"duplicates"`
+	Updated    int      `json:"updated"`
 	Invalid    []string `json:"invalid"`
 	FileName   string   `json:"fileName"`
 }
@@ -195,15 +197,20 @@ func (a *App) Accounts() ([]Account, error) {
 	return out, a.call(http.MethodGet, "/api/accounts", nil, &out)
 }
 
-func (a *App) Leads(status, q, server, session, waCheck string) ([]Lead, error) {
+func (a *App) Leads(status, q, server, session, waCheck, label string) ([]Lead, error) {
 	v := url.Values{}
-	for k, val := range map[string]string{"status": status, "q": q, "server": server, "session": session, "wa_check": waCheck} {
+	for k, val := range map[string]string{"status": status, "q": q, "server": server, "session": session, "wa_check": waCheck, "label": label} {
 		if val != "" {
 			v.Set(k, val)
 		}
 	}
 	var out []Lead
 	return out, a.call(http.MethodGet, "/api/leads?"+v.Encode(), nil, &out)
+}
+
+func (a *App) Labels() (any, error) {
+	var out any
+	return out, a.call(http.MethodGet, "/api/leads/labels", nil, &out)
 }
 
 func (a *App) Counts() (map[string]int, error) {
