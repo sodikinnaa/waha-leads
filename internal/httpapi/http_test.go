@@ -217,6 +217,46 @@ func TestHome(t *testing.T) {
 	}
 }
 
+func TestMCPInfo(t *testing.T) {
+	e := setup(t)
+	e.app.Cfg.PublicURL = "https://leads.example.com"
+
+	for _, tok := range []string{"", "token-harian", "token-admin"} {
+		req, _ := http.NewRequest("GET", e.srv.URL+"/api/mcp", nil)
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 401 {
+			t.Fatalf("token %q tidak boleh membaca /api/mcp, dapat %d", tok, resp.StatusCode)
+		}
+	}
+
+	call := adminLogin(t, e)
+	var out struct {
+		Endpoints []struct{ Kind, URL, Token string }
+	}
+	if code := call("GET", "/api/mcp", nil, &out); code != 200 {
+		t.Fatalf("admin harus bisa, dapat %d", code)
+	}
+	want := map[string][2]string{
+		"daily": {"https://leads.example.com/mcp", "token-harian"},
+		"admin": {"https://leads.example.com/mcp/admin", "token-admin"},
+	}
+	if len(out.Endpoints) != 2 {
+		t.Fatalf("harus 2 endpoint, dapat %+v", out.Endpoints)
+	}
+	for _, ep := range out.Endpoints {
+		if w := want[ep.Kind]; ep.URL != w[0] || ep.Token != w[1] {
+			t.Fatalf("endpoint %s salah: %+v", ep.Kind, ep)
+		}
+	}
+}
+
 func TestAuth(t *testing.T) {
 	e := setup(t)
 	if code, _ := e.callTool(t, "/mcp", "salah", "list_accounts", nil); code != 401 {

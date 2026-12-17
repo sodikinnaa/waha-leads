@@ -115,4 +115,5 @@ export const webApi: Api = {
   AddServer: (input) => request("POST", "/api/servers", input),
   UpdateServer: (name, input) => request("PUT", `/api/servers/${enc(name)}`, input),
   DeleteServer: (name) => request("DELETE", `/api/servers/${enc(name)}`),
+  McpInfo: () => request("GET", "/api/mcp"),
 };

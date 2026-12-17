@@ -101,6 +101,16 @@ export interface ServerSaved {
   sessions: number;
 }
 
+export interface McpEndpoint {
+  kind: "daily" | "admin";
+  url: string;
+  token: string;
+}
+
+export interface McpInfo {
+  endpoints: McpEndpoint[];
+}
+
 export interface Api {
   GetSettings(): Promise<Settings>;
   Login(baseUrl: string, username: string, password: string): Promise<{ expiresAt: string }>;
@@ -119,6 +129,7 @@ export interface Api {
   AddServer(input: ServerInput): Promise<ServerSaved>;
   UpdateServer(name: string, input: ServerInput): Promise<ServerSaved>;
   DeleteServer(name: string): Promise<void>;
+  McpInfo(): Promise<McpInfo>;
 }
 
 declare global {

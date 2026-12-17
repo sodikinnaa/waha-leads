@@ -296,6 +296,23 @@ func (a *App) DeleteServer(name string) error {
 	return a.call(http.MethodDelete, "/api/servers/"+url.PathEscape(name), nil, nil)
 }
 
+// ---- Akses MCP ----
+
+type McpEndpoint struct {
+	Kind  string `json:"kind"`
+	URL   string `json:"url"`
+	Token string `json:"token"`
+}
+
+type McpInfo struct {
+	Endpoints []McpEndpoint `json:"endpoints"`
+}
+
+func (a *App) McpInfo() (*McpInfo, error) {
+	var out McpInfo
+	return &out, a.call(http.MethodGet, "/api/mcp", nil, &out)
+}
+
 // ---- HTTP ----
 
 func (a *App) call(method, path string, body, out any) error {

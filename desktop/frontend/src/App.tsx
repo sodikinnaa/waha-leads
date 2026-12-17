@@ -7,9 +7,10 @@ import { AccountsPage } from "@/pages/accounts";
 import { FollowupsPage } from "@/pages/followups";
 import { LeadsPage } from "@/pages/leads";
 import { LoginPage } from "@/pages/login";
+import { McpPage } from "@/pages/mcp";
 import { ServersPage } from "@/pages/servers";
 
-type Page = "followups" | "leads" | "accounts" | "servers";
+type Page = "followups" | "leads" | "accounts" | "servers" | "mcp";
 
 export default function App() {
   // Web: tetap masuk setelah refresh selama token di sessionStorage masih ada.
@@ -71,7 +72,7 @@ export default function App() {
             <div className="text-ink-3">Admin leads</div>
           </div>
           <nav className="space-y-0.5">
-            {[...nav, { id: "servers" as Page, label: "Server WAHA", badge: null }].map((n) => (
+            {[...nav, { id: "servers" as Page, label: "Server WAHA", badge: null }, { id: "mcp" as Page, label: "Akses MCP", badge: null }].map((n) => (
               <button
                 key={n.id}
                 onClick={() => setPage(n.id)}
@@ -108,6 +109,7 @@ export default function App() {
           {page === "leads" && <LeadsPage />}
           {page === "accounts" && <AccountsPage onGoServers={() => setPage("servers")} />}
           {page === "servers" && <ServersPage onChanged={refreshServers} />}
+          {page === "mcp" && <McpPage />}
         </main>
       </div>
     </SessionContext.Provider>
