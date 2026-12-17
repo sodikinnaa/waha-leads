@@ -13,8 +13,8 @@ WhatsApp ──► WAHA (beberapa server, beberapa nomor) ──webhook──►
 
 | Endpoint | Token | Tools |
 | --- | --- | --- |
-| `/mcp` | `MCP_TOKEN` | 17 tools harian |
-| `/mcp/admin` | `MCP_ADMIN_TOKEN` atau token login admin | 17 tools harian + 6 tools admin |
+| `/mcp` | `MCP_TOKEN` | 15 tools harian |
+| `/mcp/admin` | `MCP_ADMIN_TOKEN` atau token login admin | 15 tools harian + 5 tools admin |
 
 Harian:
 
@@ -32,16 +32,18 @@ Harian:
 
 Admin: `create_session` (buat nomor baru + QR), `get_qr`, `restart_session`, `set_webhook` dan `stop_session` (keduanya wajib `confirm=true`).
 
+**Automation di MCP hanya-baca.** Lewat MCP hanya bisa melihat: `list_templates`, `render_template`, `autosend_status` (nomor pengirim, jeda, jam aktif, antrian, log), dan `list_leads ada_pesan=true` (leads yang sudah dipasangi pesan). Mengubah template, memasang pesan ke leads, dan menyalakan/mematikan rotator hanya dari dashboard. `update_lead` tidak menerima `draft`, dan kolom `pesan`/`template` di `import_leads` lewat MCP diabaikan.
+
 **Connector claude.ai.** Connector claude.ai (Settings → Connectors) tidak bisa mengirim header `Authorization`, jadi tersedia URL dengan token di path: `/mcp/k/<MCP_TOKEN>` dan `/mcp/admin/k/<MCP_ADMIN_TOKEN>` (token salah = 404). URL lengkapnya ada di halaman Akses MCP. Perlakukan URL ini seperti password.
 
 **`list_leads` ringkas.** Default berisi kolom ringkas (id, nama, nomor, label, status, wa_check, pemegang, ada_pesan, follow_up), 100 baris per halaman (maks 500) dengan `total` dan `next_offset`; `detail=true` untuk semua kolom (maks 100). Setelah tools berubah (rilis baru), klien MCP perlu menyambung ulang supaya daftar tools-nya diperbarui.
 
-**Label & pesan per leads dari CSV.** Impor CSV mengenali kolom `nama`, `nomor` (wajib), `label` (atau `kategori`: bimbel, laundry, ...), `alamat`, `sumber`, `pesan` (teks pesan auto kirim, boleh `{nama}` dst.), dan `template` (nama template tersimpan, dipakai kalau `pesan` kosong). Pesan disimpan di baris leads yang sama dan itulah yang dikirim rotator. Nomor yang sudah ada tidak ditimpa; hanya label dan pesan yang masih kosong yang diisi. Label bisa diubah di panel leads, difilter di tabel (`GET /api/leads?label=`, `"-"` = belum berlabel), dihitung per label (`GET /api/leads/labels`), dan dipakai untuk isi pesan massal. MCP: `list_leads` (`label`, `per_label`), `update_lead` (`label`, `draft`), `import_leads` (kolom yang sama), `set_lead_draft` (`label`).
+**Label & pesan per leads dari CSV.** Impor CSV dari dashboard mengenali kolom `nama`, `nomor` (wajib), `label` (atau `kategori`: bimbel, laundry, ...), `alamat`, `sumber`, `pesan` (teks pesan auto kirim, boleh `{nama}` dst.), dan `template` (nama template tersimpan, dipakai kalau `pesan` kosong). Pesan disimpan di baris leads yang sama dan itulah yang dikirim rotator. Nomor yang sudah ada tidak ditimpa; hanya label dan pesan yang masih kosong yang diisi. Label bisa diubah di panel leads, difilter di tabel (`GET /api/leads?label=`, `"-"` = belum berlabel), dihitung per label (`GET /api/leads/labels`), dan dipakai untuk isi pesan massal. MCP: `list_leads` (`label`, `per_label`, `ada_pesan`), `update_lead` (`label`), `import_leads` (tanpa kolom `pesan`/`template`).
 
 **Template, auto kirim (rotator), cek nomor.**
-- *Template pesan* (menu Template pesan, MCP `list_templates`/`save_template`/`render_template`): isian `{nama}`, `{kategori}`, `{alamat}`, `{nomor}` diisi dari data leads; isian kosong dihapus rapi.
-- *Pesan auto kirim per leads*: hanya calon leads (status `belum_dichat`, belum pernah dikirimi). Diisi per leads di panel leads, massal di menu Auto kirim, atau MCP `set_lead_draft`.
-- *Rotator* (menu Auto kirim, MCP `autosend_status`, admin `set_autosend` wajib `confirm=true`): default **mati**. Saat menyala, tiap menit server mengecek; setiap nomor terpilih paling cepat satu pesan per jeda (minimal 60 menit, tidak lebih cepat dari `COLD_SEND_INTERVAL`), hanya di jam aktif WIB, giliran nomor pertama bergeser tiap putaran. Leads diambil berurutan; yang sudah dipegang nomor lain tidak diambil. Setelah terkirim: status `sudah_dichat`, dipegang nomor pengirim, dicatat di catatan. Nomor tidak terdaftar di WA ditandai dan dilewati; masalah di nomor pengirim (sesi mati, jaringan) membuat nomor itu menunggu putaran berikutnya.
+- *Template pesan* (menu Template pesan, MCP hanya baca: `list_templates`/`render_template`): isian `{nama}`, `{kategori}`, `{alamat}`, `{nomor}` diisi dari data leads; isian kosong dihapus rapi.
+- *Pesan auto kirim per leads*: hanya calon leads (status `belum_dichat`, belum pernah dikirimi). Diisi per leads di panel leads, massal di menu Auto kirim, atau kolom CSV saat impor dari dashboard.
+- *Rotator* (diatur di menu Auto kirim; MCP `autosend_status` hanya baca): default **mati**. Saat menyala, tiap menit server mengecek; setiap nomor terpilih paling cepat satu pesan per jeda (minimal 60 menit, tidak lebih cepat dari `COLD_SEND_INTERVAL`), hanya di jam aktif WIB, giliran nomor pertama bergeser tiap putaran. Leads diambil berurutan; yang sudah dipegang nomor lain tidak diambil. Setelah terkirim: status `sudah_dichat`, dipegang nomor pengirim, dicatat di catatan. Nomor tidak terdaftar di WA ditandai dan dilewati; masalah di nomor pengirim (sesi mati, jaringan) membuat nomor itu menunggu putaran berikutnya.
 - *Cek nomor WhatsApp* (menu Auto kirim, panel leads, MCP `check_numbers`): maks 30 nomor per cek, dijeda ±0,7 detik per nomor; hasil disimpan di leads (`wa_check`: ok/invalid). Kolom **Status WA** di tabel leads (Valid / Tidak valid / Belum dicek) bisa difilter, juga lewat `GET /api/leads?wa_check=ok|invalid|none` dan MCP `list_leads` (`wa_check`).
 
 **Webhook per nomor.** Nomor yang dibuat dari sistem langsung dipasangi webhook. Untuk nomor yang sudah ada di WAHA, pasang dari dashboard (Nomor WhatsApp → kolom Webhook leads → Pasang) atau `set_webhook`, memakai API key WAHA yang tersimpan. Sistem hanya menambah/melepas webhook miliknya; webhook aplikasi lain dan config lain di sesi itu dibiarkan. Statusnya: terpasang, belum, atau perlu diperbarui (alamat/rahasia lama). WAHA me-restart sesi saat config berubah. Server WAHA bisa dipakai bersama aplikasi lain, jadi pasang hanya di nomor untuk leads.

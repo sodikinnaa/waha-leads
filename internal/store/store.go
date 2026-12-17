@@ -370,6 +370,8 @@ type LeadFilter struct {
 	WACheck string
 	// Label (kategori), tanpa beda huruf besar/kecil. "-" = belum berlabel.
 	Label string
+	// HasDraft: true = sudah dipasangi pesan auto kirim, false = belum.
+	HasDraft *bool
 }
 
 func (f LeadFilter) where() ([]string, []any) {
@@ -392,6 +394,13 @@ func (f LeadFilter) where() ([]string, []any) {
 	default:
 		where = append(where, "category = ? COLLATE NOCASE")
 		args = append(args, l)
+	}
+	if f.HasDraft != nil {
+		if *f.HasDraft {
+			where = append(where, "draft != ''")
+		} else {
+			where = append(where, "draft = ''")
+		}
 	}
 	if f.Q != "" {
 		where = append(where, "(name LIKE ? OR phone LIKE ?)")
