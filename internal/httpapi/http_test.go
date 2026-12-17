@@ -477,8 +477,8 @@ func TestToolCount(t *testing.T) {
 	count := func(admin bool) int {
 		return len(mcptools.NewServer(e.app, admin).ListTools())
 	}
-	if d, a := count(false), count(true); d != 17 || a != 23 {
-		t.Fatalf("jumlah tools harian=%d admin=%d, harusnya 17 dan 23", d, a)
+	if d, a := count(false), count(true); d != 15 || a != 20 {
+		t.Fatalf("jumlah tools harian=%d admin=%d, harusnya 15 dan 20", d, a)
 	}
 }
 
@@ -1109,17 +1109,21 @@ func TestTemplateAutoSendAndCheck(t *testing.T) {
 		t.Fatalf("status: %+v", st)
 	}
 
-	// MCP: set_autosend tanpa confirm tidak mengubah; dengan confirm mematikan.
-	_, r := e.callTool(t, "/mcp/admin", "token-admin", "set_autosend", map[string]any{"enabled": false, "confirm": false})
-	if text, _ := resultText(t, r); !strings.Contains(text, "Belum dijalankan") {
-		t.Fatalf("tanpa confirm: %s", text)
+	// MCP: automation hanya-baca. Tool pengubah tidak ada, termasuk di admin.
+	for _, tool := range []string{"set_autosend", "set_lead_draft", "save_template"} {
+		for _, ep := range [][2]string{{"/mcp", "token-harian"}, {"/mcp/admin", "token-admin"}} {
+			if _, r := e.callTool(t, ep[0], ep[1], tool, map[string]any{"confirm": true}); r["error"] == nil {
+				t.Fatalf("%s tidak boleh ada di %s", tool, ep[0])
+			}
+		}
 	}
-	if cfg, _ := e.app.AutoSend(ctx); !cfg.Enabled {
-		t.Fatal("tanpa confirm tidak boleh mengubah")
+	_, r := e.callTool(t, "/mcp", "token-harian", "autosend_status", map[string]any{})
+	if text, isErr := resultText(t, r); isErr || !strings.Contains(text, `"enabled": true`) || !strings.Contains(text, `"queued": 1`) {
+		t.Fatalf("autosend_status: %s", text)
 	}
-	e.callTool(t, "/mcp/admin", "token-admin", "set_autosend", map[string]any{"enabled": false, "confirm": true})
+	call("PUT", "/api/autosend", map[string]any{"enabled": false, "numbers": []map[string]string{{"session": "nomor1"}, {"session": "nomor2"}}, "interval_minutes": 60, "start_hour": 8, "end_hour": 20}, &st)
 	if cfg, _ := e.app.AutoSend(ctx); cfg.Enabled || len(cfg.Numbers) != 2 {
-		t.Fatalf("confirm harus mematikan, nomor tetap: %+v", cfg)
+		t.Fatalf("matikan dari dashboard, nomor tetap: %+v", cfg)
 	}
 
 	// Cek nomor lewat MCP (token harian) dan API.
@@ -1135,9 +1139,10 @@ func TestTemplateAutoSendAndCheck(t *testing.T) {
 	if code := call("POST", "/api/numbers/check", map[string]any{}, &rep); code != 200 || len(rep.Results) != 1 || rep.Remaining != 0 {
 		t.Fatalf("cek leads yang belum dicek: %d %+v", code, rep)
 	}
-	_, r = e.callTool(t, "/mcp", "token-harian", "set_lead_draft", map[string]any{"lead_ids": []int{int(byPhone("6285555555555").ID)}})
-	if text, _ := resultText(t, r); !strings.Contains(text, `"cleared": 1`) {
-		t.Fatalf("kosongkan draft: %s", text)
+	var cleared store.Lead
+	call("PATCH", fmt.Sprintf("/api/leads/%d", byPhone("6285555555555").ID), map[string]string{"draft": ""}, &cleared)
+	if cleared.Draft != "" {
+		t.Fatalf("kosongkan draft dari dashboard: %+v", cleared)
 	}
 }
 
@@ -1240,22 +1245,35 @@ func TestLabelAndDraftFromCSV(t *testing.T) {
 	if text, isErr := resultText(t, r); isErr || !strings.Contains(text, `"category": "Laundry"`) {
 		t.Fatalf("MCP update_lead label: %s", text)
 	}
+	if get("6285555555555").Draft != "" {
+		t.Fatal("MCP update_lead tidak boleh memasang pesan auto kirim")
+	}
 	_, r = e.callTool(t, "/mcp", "token-harian", "list_leads", map[string]any{"label": "laundry"})
 	if text, _ := resultText(t, r); !strings.Contains(text, `"count":2`) || !strings.Contains(text, `"per_label"`) {
 		t.Fatalf("MCP list_leads label: %s", text)
 	}
-	// set_lead_draft hanya untuk label tertentu.
-	_, r = e.callTool(t, "/mcp", "token-harian", "set_lead_draft", map[string]any{"text": "Promo bimbel {nama}", "label": "bimbel"})
-	if text, _ := resultText(t, r); !strings.Contains(text, `"updated": 2`) {
-		t.Fatalf("set_lead_draft label: %s", text)
+	// Isi pesan massal per label (dashboard).
+	var dr struct{ Updated int }
+	call("POST", "/api/leads/drafts", map[string]any{"text": "Promo bimbel {nama}", "label": "bimbel"}, &dr)
+	if dr.Updated != 2 {
+		t.Fatalf("drafts per label: %+v", dr)
+	}
+	// MCP list_leads ada_pesan.
+	_, r = e.callTool(t, "/mcp", "token-harian", "list_leads", map[string]any{"ada_pesan": true})
+	if text, _ := resultText(t, r); !strings.Contains(text, `"total":3`) {
+		t.Fatalf("ada_pesan=true: %s", text)
+	}
+	_, r = e.callTool(t, "/mcp", "token-harian", "list_leads", map[string]any{"ada_pesan": false})
+	if text, _ := resultText(t, r); !strings.Contains(text, `"total":1`) {
+		t.Fatalf("ada_pesan=false: %s", text)
 	}
 	if get("6283333333333").Draft == "Promo bimbel Laundry B" {
 		t.Fatal("leads label lain tidak boleh berubah")
 	}
 	// MCP import_leads dengan kolom yang sama.
 	_, r = e.callTool(t, "/mcp", "token-harian", "import_leads", map[string]any{"csv": "nama,nomor,label,template\nKursus D,6286666666666,Kursus,Sapaan Laundry\n"})
-	if text, _ := resultText(t, r); !strings.Contains(text, `"inserted": 1`) || get("6286666666666").Draft == "" {
-		t.Fatalf("MCP import_leads: %s", text)
+	if text, _ := resultText(t, r); !strings.Contains(text, `"inserted": 1`) || get("6286666666666").Draft != "" || get("6286666666666").Category != "Kursus" {
+		t.Fatalf("MCP import_leads: label masuk, pesan tidak dipasang: %s", text)
 	}
 }
 
@@ -1356,10 +1374,10 @@ func TestMCPConnectorURL(t *testing.T) {
 		return resp.StatusCode, string(b)
 	}
 	count := func(body string) int { return strings.Count(body, `"inputSchema"`) }
-	if code, body := post("/mcp/k/token-harian"); code != 200 || count(body) != 17 {
+	if code, body := post("/mcp/k/token-harian"); code != 200 || count(body) != 15 {
 		t.Fatalf("harian lewat URL: %d, %d tools", code, count(body))
 	}
-	if code, body := post("/mcp/admin/k/token-admin"); code != 200 || count(body) != 23 {
+	if code, body := post("/mcp/admin/k/token-admin"); code != 200 || count(body) != 20 {
 		t.Fatalf("admin lewat URL: %d, %d tools", code, count(body))
 	}
 	for _, p := range []string{"/mcp/admin/k/token-harian", "/mcp/k/salah", "/mcp/admin/k/", "/mcp/k/"} {
