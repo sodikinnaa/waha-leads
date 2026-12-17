@@ -101,7 +101,47 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("migrasi database: %w", err)
 	}
+	if err := migrateLeadAccount(db); err != nil {
+		return nil, fmt.Errorf("migrasi kolom nomor WA: %w", err)
+	}
 	return &Store{db: db}, nil
+}
+
+// migrateLeadAccount menambah kolom wa_server/wa_session (nomor WhatsApp yang
+// memegang leads) ke database lama, lalu mengisinya dari pesan terakhir.
+func migrateLeadAccount(db *sql.DB) error {
+	have := map[string]bool{}
+	rows, err := db.Query(`PRAGMA table_info(leads)`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var (
+			cid, notnull, pk int
+			name, typ        string
+			def              sql.NullString
+		)
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &def, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		have[name] = true
+	}
+	rows.Close()
+	for _, col := range []string{"wa_server", "wa_session"} {
+		if !have[col] {
+			if _, err := db.Exec(`ALTER TABLE leads ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+				return err
+			}
+		}
+	}
+	_, err = db.Exec(`
+CREATE INDEX IF NOT EXISTS leads_account ON leads(wa_server, wa_session);
+UPDATE leads SET
+	wa_server  = (SELECT m.server  FROM messages m WHERE m.lead_id = leads.id ORDER BY m.ts DESC LIMIT 1),
+	wa_session = (SELECT m.session FROM messages m WHERE m.lead_id = leads.id ORDER BY m.ts DESC LIMIT 1)
+WHERE wa_session = '' AND EXISTS (SELECT 1 FROM messages m WHERE m.lead_id = leads.id);`)
+	return err
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -120,14 +160,18 @@ type Lead struct {
 	NextFollowup   string `json:"next_followup,omitempty"`
 	LastInboundAt  int64  `json:"last_inbound_at,omitempty"`
 	LastOutboundAt int64  `json:"last_outbound_at,omitempty"`
+	// Nomor WhatsApp (server + sesi WAHA) yang memegang leads ini: otomatis
+	// nomor yang terakhir chat dengannya, atau diatur manual. Kosong = belum ada.
+	WAServer  string `json:"wa_server"`
+	WASession string `json:"wa_session"`
 }
 
-const leadCols = `id, phone, name, category, address, source, status, notes, next_followup, last_inbound_at, last_outbound_at`
+const leadCols = `id, phone, name, category, address, source, status, notes, next_followup, last_inbound_at, last_outbound_at, wa_server, wa_session`
 
 func scanLead(r interface{ Scan(...any) error }) (*Lead, error) {
 	var l Lead
 	err := r.Scan(&l.ID, &l.Phone, &l.Name, &l.Category, &l.Address, &l.Source, &l.Status,
-		&l.Notes, &l.NextFollowup, &l.LastInboundAt, &l.LastOutboundAt)
+		&l.Notes, &l.NextFollowup, &l.LastInboundAt, &l.LastOutboundAt, &l.WAServer, &l.WASession)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -179,6 +223,8 @@ type LeadUpdate struct {
 	AppendNote   *string
 	NextFollowup *string
 	Name         *string
+	// Account mengganti nomor WA yang memegang leads; [2]string{"",""} mengosongkan.
+	Account *[2]string
 }
 
 func (s *Store) UpdateLead(ctx context.Context, id int64, u LeadUpdate) (*Lead, error) {
@@ -214,21 +260,47 @@ func (s *Store) UpdateLead(ctx context.Context, id int64, u LeadUpdate) (*Lead, 
 	if u.Name != nil {
 		l.Name = *u.Name
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE leads SET status=?, notes=?, next_followup=?, name=?, updated_at=? WHERE id=?`,
-		l.Status, l.Notes, l.NextFollowup, l.Name, time.Now().Unix(), id)
+	if u.Account != nil {
+		l.WAServer, l.WASession = strings.TrimSpace(u.Account[0]), strings.TrimSpace(u.Account[1])
+		if (l.WAServer == "") != (l.WASession == "") {
+			return nil, errors.New("server dan sesi nomor WA harus diisi bersamaan (atau dikosongkan bersamaan)")
+		}
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE leads SET status=?, notes=?, next_followup=?, name=?, wa_server=?, wa_session=?, updated_at=? WHERE id=?`,
+		l.Status, l.Notes, l.NextFollowup, l.Name, l.WAServer, l.WASession, time.Now().Unix(), id)
 	return l, err
+}
+
+// Account memilih nomor WA untuk filter. Session "-" = leads yang belum
+// dipegang nomor mana pun. Server kosong = sesi itu di server mana saja.
+type Account struct{ Server, Session string }
+
+func (a Account) where(where []string, args []any) ([]string, []any) {
+	switch {
+	case a.Session == "-":
+		where = append(where, "wa_session = ''")
+	case a.Session != "":
+		where = append(where, "wa_session = ?")
+		args = append(args, a.Session)
+		if a.Server != "" {
+			where = append(where, "wa_server = ?")
+			args = append(args, a.Server)
+		}
+	}
+	return where, args
 }
 
 // ListFollowups: leads dengan jadwal follow up <= tanggal (YYYY-MM-DD),
 // kecuali yang sudah deal atau tidak minat.
-func (s *Store) ListFollowups(ctx context.Context, until string, limit int) ([]Lead, error) {
-	return s.queryLeads(ctx, `SELECT `+leadCols+` FROM leads
-		WHERE next_followup != '' AND next_followup <= ? AND status NOT IN ('deal','tidak_minat')
-		ORDER BY next_followup, id LIMIT ?`, until, limit)
+func (s *Store) ListFollowups(ctx context.Context, until string, acc Account, limit int) ([]Lead, error) {
+	where, args := acc.where([]string{"next_followup != ''", "next_followup <= ?", "status NOT IN ('deal','tidak_minat')"}, []any{until})
+	args = append(args, limit)
+	return s.queryLeads(ctx, `SELECT `+leadCols+` FROM leads WHERE `+strings.Join(where, " AND ")+
+		` ORDER BY next_followup, id LIMIT ?`, args...)
 }
 
-// ListLeads dengan filter status dan kata kunci nama/nomor.
-func (s *Store) ListLeads(ctx context.Context, status, q string, limit int) ([]Lead, error) {
+// ListLeads dengan filter status, kata kunci nama/nomor, dan nomor WA.
+func (s *Store) ListLeads(ctx context.Context, status, q string, acc Account, limit int) ([]Lead, error) {
 	where, args := []string{"1=1"}, []any{}
 	if status != "" {
 		where = append(where, "status = ?")
@@ -238,6 +310,7 @@ func (s *Store) ListLeads(ctx context.Context, status, q string, limit int) ([]L
 		where = append(where, "(name LIKE ? OR phone LIKE ?)")
 		args = append(args, "%"+q+"%", "%"+q+"%")
 	}
+	where, args = acc.where(where, args)
 	args = append(args, limit)
 	return s.queryLeads(ctx, `SELECT `+leadCols+` FROM leads WHERE `+strings.Join(where, " AND ")+
 		` ORDER BY updated_at DESC LIMIT ?`, args...)
@@ -265,6 +338,32 @@ func (s *Store) CountByStatus(ctx context.Context) (map[string]int, error) {
 	return out, rows.Err()
 }
 
+// AccountCount: jumlah leads yang dipegang satu nomor WA (server/sesi kosong = belum dipegang).
+type AccountCount struct {
+	Server  string `json:"wa_server"`
+	Session string `json:"wa_session"`
+	Total   int    `json:"total"`
+	Replied int    `json:"membalas"`
+}
+
+func (s *Store) CountByAccount(ctx context.Context) ([]AccountCount, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT wa_server, wa_session, COUNT(*), SUM(status = 'membalas')
+		FROM leads GROUP BY wa_server, wa_session ORDER BY wa_server, wa_session`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AccountCount{}
+	for rows.Next() {
+		var c AccountCount
+		if err := rows.Scan(&c.Server, &c.Session, &c.Total, &c.Replied); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) queryLeads(ctx context.Context, q string, args ...any) ([]Lead, error) {
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -283,6 +382,12 @@ func (s *Store) queryLeads(ctx context.Context, q string, args ...any) ([]Lead, 
 }
 
 // ---- Pesan ----
+
+// setAccount: nomor WA leads ikut pesan ini, kecuali pesannya lebih lama dari
+// pesan terakhir yang sudah tercatat (webhook bisa datang tidak berurutan).
+// Argumen: ts, server, ts, session. SQLite memakai nilai baris lama di SET.
+const setAccount = `wa_server = CASE WHEN ? >= MAX(last_inbound_at, last_outbound_at) THEN ? ELSE wa_server END,
+	wa_session = CASE WHEN ? >= MAX(last_inbound_at, last_outbound_at) THEN ? ELSE wa_session END`
 
 type Message struct {
 	Server  string `json:"server"`
@@ -327,13 +432,13 @@ func (s *Store) RecordMessage(ctx context.Context, wahaID, phone string, m Messa
 		}
 		if leadID.Valid {
 			if m.FromMe {
-				_, err = tx.ExecContext(ctx, `UPDATE leads SET last_outbound_at = MAX(last_outbound_at, ?),
+				_, err = tx.ExecContext(ctx, `UPDATE leads SET `+setAccount+`, last_outbound_at = MAX(last_outbound_at, ?),
 					status = CASE WHEN status = 'belum_dichat' THEN 'sudah_dichat' ELSE status END,
-					updated_at = ? WHERE id = ?`, m.TS, now, leadID.Int64)
+					updated_at = ? WHERE id = ?`, m.TS, m.Server, m.TS, m.Session, m.TS, now, leadID.Int64)
 			} else {
-				_, err = tx.ExecContext(ctx, `UPDATE leads SET last_inbound_at = MAX(last_inbound_at, ?),
+				_, err = tx.ExecContext(ctx, `UPDATE leads SET `+setAccount+`, last_inbound_at = MAX(last_inbound_at, ?),
 					status = CASE WHEN status IN ('belum_dichat','sudah_dichat') THEN 'membalas' ELSE status END,
-					updated_at = ? WHERE id = ?`, m.TS, now, leadID.Int64)
+					updated_at = ? WHERE id = ?`, m.TS, m.Server, m.TS, m.Session, m.TS, now, leadID.Int64)
 			}
 			if err != nil {
 				return nil, err

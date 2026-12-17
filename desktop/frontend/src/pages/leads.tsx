@@ -5,6 +5,7 @@ import { LeadsTable } from "@/components/leads-table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, STATUSES, type ImportResult, type Lead } from "@/lib/api";
+import { ALL, AccountFilterSelect, accountLabel, useAccounts } from "@/lib/accounts";
 import { useGuard } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
@@ -12,6 +13,8 @@ export function LeadsPage() {
   const guard = useGuard();
   const [status, setStatus] = useState("");
   const [q, setQ] = useState("");
+  const [acc, setAcc] = useState(ALL);
+  const accounts = useAccounts();
   const [leads, setLeads] = useState<Lead[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [selected, setSelected] = useState<number>();
@@ -21,14 +24,14 @@ export function LeadsPage() {
 
   const load = useCallback(async () => {
     try {
-      const [l, c] = await Promise.all([guard(api.Leads(status, q.trim())), guard(api.Counts())]);
+      const [l, c] = await Promise.all([guard(api.Leads(status, q.trim(), acc.server, acc.session)), guard(api.Counts())]);
       setLeads(l ?? []);
       setCounts(c ?? {});
       setError("");
     } catch (e) {
       setError(String(e));
     }
-  }, [guard, status, q]);
+  }, [guard, status, q, acc]);
 
   useEffect(() => {
     const t = setTimeout(load, q ? 250 : 0);
@@ -59,6 +62,7 @@ export function LeadsPage() {
           <h1 className="text-xl font-semibold">Leads</h1>
           <span className="tabular text-ink-3">{total} total</span>
           <div className="ml-auto flex items-center gap-2">
+            <AccountFilterSelect className="w-52" accounts={accounts} value={acc} onChange={setAcc} />
             <div className="relative w-56">
               <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-ink-3" />
               <Input className="pl-7" placeholder="Cari nama atau nomor" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -114,6 +118,7 @@ export function LeadsPage() {
             leads={leads}
             selectedId={selected}
             onSelect={setSelected}
+            numberLabel={(l) => accountLabel(accounts, l.wa_server, l.wa_session)}
             empty={q ? `Tidak ada leads yang cocok dengan "${q}".` : "Belum ada leads di sini."}
           />
         </div>
@@ -122,6 +127,7 @@ export function LeadsPage() {
       {selected && (
         <LeadPanel
           id={selected}
+          accounts={accounts}
           onClose={() => setSelected(undefined)}
           onChanged={(l) => {
             setLeads((ls) => ls.map((x) => (x.id === l.id ? l : x)));

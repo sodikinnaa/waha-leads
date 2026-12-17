@@ -44,6 +44,15 @@ export interface Lead {
   next_followup: string;
   last_inbound_at: number;
   last_outbound_at: number;
+  /** Nomor WA (server + sesi WAHA) yang memegang leads; "" = belum ada. */
+  wa_server: string;
+  wa_session: string;
+}
+
+/** Filter nomor WA: session "-" = belum dipegang nomor mana pun, "" = semua. */
+export interface AccountFilter {
+  server: string;
+  session: string;
 }
 
 export interface Message {
@@ -65,6 +74,9 @@ export interface LeadPatch {
   next_followup?: string;
   note?: string;
   name?: string;
+  /** Keduanya "" = kosongkan pemegang. */
+  wa_server?: string;
+  wa_session?: string;
 }
 
 export interface ImportResult {
@@ -116,11 +128,11 @@ export interface Api {
   Login(baseUrl: string, username: string, password: string): Promise<{ expiresAt: string }>;
   Logout(): Promise<void>;
   Accounts(): Promise<Account[]>;
-  Leads(status: string, q: string): Promise<Lead[]>;
+  Leads(status: string, q: string, server: string, session: string): Promise<Lead[]>;
   Counts(): Promise<Record<string, number>>;
   Lead(id: number): Promise<LeadDetail>;
   UpdateLead(id: number, p: LeadPatch): Promise<Lead>;
-  Followups(): Promise<Lead[]>;
+  Followups(server: string, session: string): Promise<Lead[]>;
   ImportCSVFile(source: string): Promise<ImportResult | null>;
   CreateSession(server: string, session: string): Promise<void>;
   QR(server: string, session: string): Promise<QR>;

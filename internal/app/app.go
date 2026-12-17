@@ -95,6 +95,30 @@ func (a *App) Client(server string) (string, *waha.Client, error) {
 	return server, c, nil
 }
 
+// LeadAccount memeriksa nomor WA yang akan dipasang ke leads. Keduanya
+// kosong = kosongkan. Server boleh kosong kalau hanya ada satu server.
+func (a *App) LeadAccount(server, session string) ([2]string, error) {
+	server, session = strings.TrimSpace(server), strings.TrimSpace(session)
+	if server == "" && session == "" {
+		return [2]string{}, nil
+	}
+	if session == "" {
+		return [2]string{}, errors.New("sebutkan sesi (nomor WA); lihat list_accounts")
+	}
+	name, _, err := a.Client(server)
+	if err != nil {
+		return [2]string{}, err
+	}
+	return [2]string{name, session}, nil
+}
+
+func autoNote(auto bool, server, session string) string {
+	if !auto {
+		return ""
+	}
+	return fmt.Sprintf("Dikirim dari %s/%s, nomor yang memegang leads ini. ", server, session)
+}
+
 func (a *App) ServerNames() []string {
 	a.srvMu.RLock()
 	defer a.srvMu.RUnlock()
@@ -258,8 +282,18 @@ func (a *App) PrepareSend(ctx context.Context, server, session, to, text string)
 	if text == "" {
 		return nil, errors.New("isi pesan kosong")
 	}
+	// Tanpa session: pakai nomor WA yang memegang leads tujuan (kalau ada),
+	// supaya percakapan tetap dari nomor yang sama.
+	auto := false
 	if session == "" {
-		return nil, errors.New("sebutkan session (nomor pengirim); lihat list_accounts")
+		if n, err := phone.Normalize(to); err == nil {
+			if l, err := a.Store.GetLeadByPhone(ctx, n); err == nil && l.WASession != "" {
+				server, session, auto = l.WAServer, l.WASession, true
+			}
+		}
+	}
+	if session == "" {
+		return nil, errors.New("sebutkan session (nomor pengirim); lihat list_accounts. Leads ini belum dipegang nomor mana pun")
 	}
 	server, c, err := a.Client(server)
 	if err != nil {
@@ -311,7 +345,7 @@ func (a *App) PrepareSend(ctx context.Context, server, session, to, text string)
 	return &SendPreview{
 		ConfirmCode: code, Server: server, Session: session, To: chatID, Text: text, Cold: cold,
 		ExpiresAt: exp.Format(time.RFC3339),
-		Note:      note + " Tampilkan pratinjau ini ke pemilik dan kirim hanya setelah dia setuju.",
+		Note:      autoNote(auto, server, session) + note + " Tampilkan pratinjau ini ke pemilik dan kirim hanya setelah pemilik setuju.",
 	}, nil
 }
 

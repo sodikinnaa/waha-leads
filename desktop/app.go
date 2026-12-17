@@ -144,6 +144,8 @@ type Lead struct {
 	NextFollowup   string `json:"next_followup"`
 	LastInboundAt  int64  `json:"last_inbound_at"`
 	LastOutboundAt int64  `json:"last_outbound_at"`
+	WAServer       string `json:"wa_server"`
+	WASession      string `json:"wa_session"`
 }
 
 type Message struct {
@@ -165,6 +167,8 @@ type LeadPatch struct {
 	NextFollowup *string `json:"next_followup,omitempty"`
 	Note         *string `json:"note,omitempty"`
 	Name         *string `json:"name,omitempty"`
+	WAServer     *string `json:"wa_server,omitempty"`
+	WASession    *string `json:"wa_session,omitempty"`
 }
 
 type ImportResult struct {
@@ -184,13 +188,12 @@ func (a *App) Accounts() ([]Account, error) {
 	return out, a.call(http.MethodGet, "/api/accounts", nil, &out)
 }
 
-func (a *App) Leads(status, q string) ([]Lead, error) {
+func (a *App) Leads(status, q, server, session string) ([]Lead, error) {
 	v := url.Values{}
-	if status != "" {
-		v.Set("status", status)
-	}
-	if q != "" {
-		v.Set("q", q)
+	for k, val := range map[string]string{"status": status, "q": q, "server": server, "session": session} {
+		if val != "" {
+			v.Set(k, val)
+		}
 	}
 	var out []Lead
 	return out, a.call(http.MethodGet, "/api/leads?"+v.Encode(), nil, &out)
@@ -211,11 +214,18 @@ func (a *App) UpdateLead(id int64, p LeadPatch) (*Lead, error) {
 	return &out, a.call(http.MethodPatch, fmt.Sprintf("/api/leads/%d", id), p, &out)
 }
 
-func (a *App) Followups() ([]Lead, error) {
+func (a *App) Followups(server, session string) ([]Lead, error) {
+	v := url.Values{}
+	if server != "" {
+		v.Set("server", server)
+	}
+	if session != "" {
+		v.Set("session", session)
+	}
 	var out struct {
 		Leads []Lead `json:"leads"`
 	}
-	return out.Leads, a.call(http.MethodGet, "/api/followups", nil, &out)
+	return out.Leads, a.call(http.MethodGet, "/api/followups?"+v.Encode(), nil, &out)
 }
 
 // ImportCSVFile membuka dialog pilih file, lalu mengimpor isinya.

@@ -86,17 +86,22 @@ export const webApi: Api = {
     sessionStorage.removeItem(TOKEN_KEY);
   },
   Accounts: () => request("GET", "/api/accounts"),
-  Leads(status, q) {
+  Leads(status, q, server, session) {
     const v = new URLSearchParams();
     if (status) v.set("status", status);
     if (q) v.set("q", q);
+    if (server) v.set("server", server);
+    if (session) v.set("session", session);
     return request("GET", "/api/leads?" + v.toString());
   },
   Counts: () => request("GET", "/api/leads/counts"),
   Lead: (id) => request("GET", `/api/leads/${id}`),
   UpdateLead: (id, p) => request("PATCH", `/api/leads/${id}`, p),
-  async Followups() {
-    const out = await request<{ leads: Awaited<ReturnType<Api["Followups"]>> }>("GET", "/api/followups");
+  async Followups(server, session) {
+    const v = new URLSearchParams();
+    if (server) v.set("server", server);
+    if (session) v.set("session", session);
+    const out = await request<{ leads: Awaited<ReturnType<Api["Followups"]>> }>("GET", "/api/followups?" + v.toString());
     return out?.leads ?? [];
   },
   async ImportCSVFile(source) {

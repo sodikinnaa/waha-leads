@@ -453,8 +453,103 @@ func TestToolCount(t *testing.T) {
 	count := func(admin bool) int {
 		return len(mcptools.NewServer(e.app, admin).ListTools())
 	}
-	if d, a := count(false), count(true); d != 10 || a != 14 {
-		t.Fatalf("jumlah tools harian=%d admin=%d, harusnya 10 dan 14", d, a)
+	if d, a := count(false), count(true); d != 11 || a != 15 {
+		t.Fatalf("jumlah tools harian=%d admin=%d, harusnya 11 dan 15", d, a)
+	}
+}
+
+// Beberapa nomor WA: tiap leads mencatat nomor yang chat dengannya, bisa
+// difilter dan diatur lewat API maupun MCP, dan send_message tanpa session
+// memakai nomor pemegang leads.
+func TestLeadNumber(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	csv := "nama,nomor\nBimbel A,6282222222222\nKursus B,6283333333333\nToko C,6284444444444\n"
+	e.callTool(t, "/mcp", "token-harian", "import_leads", map[string]any{"csv": csv})
+
+	hook := func(session string, payload map[string]any) {
+		b, _ := json.Marshal(map[string]any{"event": "message.any", "session": session, "payload": payload})
+		resp, err := http.Post(e.srv.URL+"/webhook/waha/vps1?secret=rahasia-webhook", "application/json", bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	now := time.Now().Unix()
+	hook("nomor1", map[string]any{"id": "b1", "timestamp": now, "from": "6281000000001@c.us", "to": "6282222222222@c.us", "fromMe": true, "body": "Halo A"})
+	hook("nomor2", map[string]any{"id": "b2", "timestamp": now, "from": "6283333333333@c.us", "fromMe": false, "body": "Halo dari B"})
+
+	// MCP list_leads per nomor.
+	_, out := e.callTool(t, "/mcp", "token-harian", "list_leads", map[string]any{"session": "nomor2"})
+	text, isErr := resultText(t, out)
+	var ll struct {
+		Count int
+		Leads []struct {
+			Name      string
+			WASession string `json:"wa_session"`
+		}
+		PerNumber []struct {
+			WASession string `json:"wa_session"`
+			Total     int
+		} `json:"per_number"`
+	}
+	json.Unmarshal([]byte(text), &ll)
+	if isErr || ll.Count != 1 || ll.Leads[0].Name != "Kursus B" || ll.Leads[0].WASession != "nomor2" {
+		t.Fatalf("list_leads nomor2 salah: %s", text)
+	}
+	if len(ll.PerNumber) != 3 { // belum dipegang, nomor1, nomor2
+		t.Fatalf("per_number harus 3 kelompok: %s", text)
+	}
+
+	// send_message tanpa session ke leads milik nomor2 -> dikirim dari nomor2.
+	_, out = e.callTool(t, "/mcp", "token-harian", "send_message", map[string]any{"to": "6283333333333", "text": "Follow up kak"})
+	text, isErr = resultText(t, out)
+	if isErr || !strings.Contains(text, `"session": "nomor2"`) || !strings.Contains(text, "nomor yang memegang leads ini") {
+		t.Fatalf("send_message harus otomatis pakai nomor2: %s", text)
+	}
+	// Leads tanpa pemegang tetap wajib sebut session.
+	_, out = e.callTool(t, "/mcp", "token-harian", "send_message", map[string]any{"to": "6284444444444", "text": "Halo"})
+	if text, isErr := resultText(t, out); !isErr || !strings.Contains(text, "sebutkan session") {
+		t.Fatalf("tanpa pemegang harus minta session: %s", text)
+	}
+
+	// MCP update_lead: bagi Toko C ke nomor1, lalu kosongkan dengan "-".
+	c, _ := e.app.Store.GetLeadByPhone(ctx, "6284444444444")
+	_, out = e.callTool(t, "/mcp", "token-harian", "update_lead", map[string]any{"id": c.ID, "wa_session": "nomor1"})
+	if text, isErr := resultText(t, out); isErr || !strings.Contains(text, `"wa_server": "vps1"`) {
+		t.Fatalf("update_lead nomor: %s", text)
+	}
+	_, out = e.callTool(t, "/mcp", "token-harian", "update_lead", map[string]any{"id": c.ID, "wa_server": "tidak-ada", "wa_session": "nomor1"})
+	if _, isErr := resultText(t, out); !isErr {
+		t.Fatal("server tidak dikenal harus ditolak")
+	}
+	e.callTool(t, "/mcp", "token-harian", "update_lead", map[string]any{"id": c.ID, "wa_session": "-"})
+	if c, _ = e.app.Store.GetLeadByPhone(ctx, "6284444444444"); c.WASession != "" {
+		t.Fatalf("wa_session - harus mengosongkan: %+v", c)
+	}
+
+	// API admin: filter dan PATCH.
+	call := adminLogin(t, e)
+	var list []struct {
+		Name      string
+		WASession string `json:"wa_session"`
+	}
+	if code := call("GET", "/api/leads?session=nomor1", nil, &list); code != 200 || len(list) != 1 || list[0].Name != "Bimbel A" {
+		t.Fatalf("GET /api/leads?session=nomor1: %d %+v", code, list)
+	}
+	call("GET", "/api/leads?session=-", nil, &list)
+	if len(list) != 1 || list[0].Name != "Toko C" {
+		t.Fatalf("GET /api/leads?session=- harus Toko C: %+v", list)
+	}
+	var upd struct {
+		WAServer  string `json:"wa_server"`
+		WASession string `json:"wa_session"`
+	}
+	if code := call("PATCH", "/api/leads/"+itoa(c.ID), map[string]string{"wa_server": "vps1", "wa_session": "nomor2"}, &upd); code != 200 || upd.WASession != "nomor2" {
+		t.Fatalf("PATCH nomor: %d %+v", code, upd)
+	}
+	if code := call("PATCH", "/api/leads/"+itoa(c.ID), map[string]string{"wa_server": "x", "wa_session": "nomor2"}, nil); code != 400 {
+		t.Fatalf("PATCH server tidak dikenal harus 400, dapat %d", code)
 	}
 }
 
