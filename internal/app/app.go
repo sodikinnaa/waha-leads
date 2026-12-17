@@ -230,7 +230,7 @@ func (a *App) FindUnreplied(ctx context.Context, server, session string, after t
 		return nil, nil, errors.New("tidak ada akun aktif (status WORKING) yang cocok")
 	}
 	now := a.now()
-	var out []Unreplied
+	out := []Unreplied{}
 	var warnings []string
 	for _, t := range targets {
 		_, c, err := a.Client(t.Server)
