@@ -92,6 +92,10 @@ type Session struct {
 	Name   string `json:"name"`
 	Status string `json:"status"` // STARTING, SCAN_QR_CODE, WORKING, FAILED, STOPPED
 	Me     *Me    `json:"me"`
+	// Config mentah: nil kalau WAHA tidak menyertakannya, "null" kalau sesi
+	// tanpa konfigurasi. Disimpan mentah supaya field lain tidak hilang saat
+	// konfigurasi diperbarui.
+	Config json.RawMessage `json:"config"`
 }
 
 // GET /api/sessions?all=true
@@ -112,13 +116,30 @@ func (c *Client) CreateSession(ctx context.Context, name, webhookURL string) (*S
 	body := map[string]any{"name": name, "start": true}
 	if webhookURL != "" {
 		body["config"] = map[string]any{
-			"webhooks": []webhook{{URL: webhookURL, Events: []string{"message.any", "session.status"}}},
+			"webhooks": []webhook{{URL: webhookURL, Events: WebhookEvents}},
 		}
 	}
 	var out Session
 	err := c.do(ctx, http.MethodPost, "/api/sessions", nil, body, &out)
 	return &out, err
 }
+
+// GET /api/sessions/{name}: detail satu sesi, termasuk config.
+func (c *Client) GetSession(ctx context.Context, name string) (*Session, error) {
+	var out Session
+	err := c.do(ctx, http.MethodGet, "/api/sessions/"+url.PathEscape(name), nil, nil, &out)
+	return &out, err
+}
+
+// PUT /api/sessions/{name} dengan config lengkap (menggantikan config lama).
+// WAHA me-restart sesi yang sedang jalan supaya config baru berlaku.
+func (c *Client) UpdateSessionConfig(ctx context.Context, name string, config map[string]any) error {
+	return c.do(ctx, http.MethodPut, "/api/sessions/"+url.PathEscape(name), nil,
+		map[string]any{"name": name, "config": config}, nil)
+}
+
+// WebhookEvents yang dibutuhkan sistem ini.
+var WebhookEvents = []string{"message.any", "session.status"}
 
 // POST /api/sessions/{name}/{restart|stop|logout}
 func (c *Client) SessionAction(ctx context.Context, name, action string) error {

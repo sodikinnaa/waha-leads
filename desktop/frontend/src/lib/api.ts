@@ -30,6 +30,8 @@ export interface Account {
   phone: string;
   push_name: string;
   error: string;
+  /** Webhook sistem ini di sesi: on, off, outdated (URL/rahasia lama), unknown. */
+  webhook?: "on" | "off" | "outdated" | "unknown";
 }
 
 export interface Lead {
@@ -137,6 +139,7 @@ export interface Api {
   CreateSession(server: string, session: string): Promise<void>;
   QR(server: string, session: string): Promise<QR>;
   SessionAction(server: string, session: string, action: string): Promise<void>;
+  SetWebhook(server: string, session: string, on: boolean): Promise<{ webhook: string }>;
   Servers(): Promise<ServerInfo[]>;
   AddServer(input: ServerInput): Promise<ServerSaved>;
   UpdateServer(name: string, input: ServerInput): Promise<ServerSaved>;

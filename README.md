@@ -14,7 +14,7 @@ WhatsApp ──► WAHA (beberapa server, beberapa nomor) ──webhook──►
 | Endpoint | Token | Tools |
 | --- | --- | --- |
 | `/mcp` | `MCP_TOKEN` | 11 tools harian |
-| `/mcp/admin` | `MCP_ADMIN_TOKEN` atau token login admin | 11 tools harian + 4 tools admin |
+| `/mcp/admin` | `MCP_ADMIN_TOKEN` atau token login admin | 11 tools harian + 5 tools admin |
 
 Harian:
 
@@ -30,7 +30,9 @@ Harian:
 10. `update_lead`: ubah status, catatan, jadwal follow up, dan nomor WA pemegang
 11. `list_leads`: daftar leads dengan filter status, kata kunci, dan nomor WA, plus jumlah leads per nomor
 
-Admin: `create_session` (buat nomor baru + QR), `get_qr`, `restart_session`, `stop_session` (wajib `confirm=true`).
+Admin: `create_session` (buat nomor baru + QR), `get_qr`, `restart_session`, `set_webhook` dan `stop_session` (keduanya wajib `confirm=true`).
+
+**Webhook per nomor.** Nomor yang dibuat dari sistem langsung dipasangi webhook. Untuk nomor yang sudah ada di WAHA, pasang dari dashboard (Nomor WhatsApp → kolom Webhook leads → Pasang) atau `set_webhook`, memakai API key WAHA yang tersimpan. Sistem hanya menambah/melepas webhook miliknya; webhook aplikasi lain dan config lain di sesi itu dibiarkan. Statusnya: terpasang, belum, atau perlu diperbarui (alamat/rahasia lama). WAHA me-restart sesi saat config berubah. Server WAHA bisa dipakai bersama aplikasi lain, jadi pasang hanya di nomor untuk leads.
 
 **Beberapa nomor WA.** Tiap leads mencatat nomor WA kita yang memegangnya (`wa_server`/`wa_session`): otomatis nomor yang terakhir chat dengannya (masuk maupun keluar), atau diatur manual dari dashboard / `update_lead` untuk membagi leads. Daftar leads dan follow up bisa difilter per nomor.
 
