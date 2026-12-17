@@ -29,7 +29,9 @@ type fakeWAHA struct {
 	sent    []map[string]any
 	created []map[string]any
 	actions []string
-	inbox   map[string]bool // chatId yang pernah membalas
+	inbox   map[string]bool           // chatId yang pernah membalas
+	configs map[string]map[string]any // config sesi (GET/PUT /api/sessions/{name})
+	puts    int
 }
 
 func (f *fakeWAHA) handler(t *testing.T) http.Handler {
@@ -42,6 +44,27 @@ func (f *fakeWAHA) handler(t *testing.T) http.Handler {
 		json.NewEncoder(w).Encode([]map[string]any{
 			{"name": "nomor1", "status": "WORKING", "me": map[string]any{"id": "6281111111111@c.us", "pushName": "Siap Digital"}},
 		})
+	})
+	// Daftar sesi di atas sengaja tanpa config, jadi sistem harus membaca per sesi.
+	mux.HandleFunc("GET /api/sessions/{name}", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		json.NewEncoder(w).Encode(map[string]any{"name": r.PathValue("name"), "status": "WORKING", "config": f.configs[r.PathValue("name")]})
+	})
+	mux.HandleFunc("PUT /api/sessions/{name}", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Name   string         `json:"name"`
+			Config map[string]any `json:"config"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		if f.configs == nil {
+			f.configs = map[string]map[string]any{}
+		}
+		f.configs[r.PathValue("name")] = body.Config
+		f.puts++
+		f.mu.Unlock()
+		json.NewEncoder(w).Encode(map[string]any{"name": body.Name, "status": "STARTING"})
 	})
 	mux.HandleFunc("GET /api/contacts/check-exists", func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Query().Get("phone")
@@ -453,8 +476,8 @@ func TestToolCount(t *testing.T) {
 	count := func(admin bool) int {
 		return len(mcptools.NewServer(e.app, admin).ListTools())
 	}
-	if d, a := count(false), count(true); d != 11 || a != 15 {
-		t.Fatalf("jumlah tools harian=%d admin=%d, harusnya 11 dan 15", d, a)
+	if d, a := count(false), count(true); d != 11 || a != 16 {
+		t.Fatalf("jumlah tools harian=%d admin=%d, harusnya 11 dan 16", d, a)
 	}
 }
 
@@ -789,4 +812,94 @@ func TestEncryptionAtRest(t *testing.T) {
 	if _, err := other.Decrypt(rows[0].APIKeyEnc); err == nil {
 		t.Fatal("kunci enkripsi lain tidak boleh bisa membuka")
 	}
+}
+
+// Webhook per sesi: dipasang/dilepas dari sistem tanpa menyentuh webhook
+// aplikasi lain dan field config lain, tanpa restart kalau sudah sesuai.
+func TestWebhookPerSession(t *testing.T) {
+	e := setup(t)
+	e.app.Cfg.PublicURL = "https://leads.example.com"
+	e.app.Cfg.WebhookBaseURL = "https://leads.example.com"
+	foreign := map[string]any{"url": "https://aplikasi-lain.example/hook", "events": []any{"message"}}
+	e.waha.configs = map[string]map[string]any{"nomor1": {"webhooks": []any{foreign}, "metadata": map[string]any{"pemilik": "lain"}}}
+	call := adminLogin(t, e)
+
+	state := func() string {
+		t.Helper()
+		var accs []struct{ Session, Webhook string }
+		call("GET", "/api/accounts", nil, &accs)
+		if len(accs) != 1 {
+			t.Fatalf("akun: %+v", accs)
+		}
+		return accs[0].Webhook
+	}
+	if st := state(); st != "off" {
+		t.Fatalf("awal harus off, dapat %s", st)
+	}
+
+	var out struct{ Webhook, Error string }
+	if code := call("POST", "/api/sessions/vps1/nomor1/webhook", map[string]bool{"on": true}, &out); code != 200 || out.Webhook != "on" {
+		t.Fatalf("pasang: %d %+v", code, out)
+	}
+	cfg := e.waha.configs["nomor1"]
+	hooks, _ := cfg["webhooks"].([]any)
+	if len(hooks) != 2 || hookURL(hooks[0]) != "https://aplikasi-lain.example/hook" {
+		t.Fatalf("webhook lain harus tetap ada: %+v", hooks)
+	}
+	if u := hookURL(hooks[1]); u != "https://leads.example.com/webhook/waha/vps1?secret=rahasia-webhook" {
+		t.Fatalf("URL webhook kita salah: %s", u)
+	}
+	if cfg["metadata"] == nil {
+		t.Fatal("field config lain tidak boleh hilang")
+	}
+	if st := state(); st != "on" {
+		t.Fatalf("setelah pasang harus on, dapat %s", st)
+	}
+	// Sudah terpasang: tidak ada PUT lagi (sesi tidak di-restart).
+	call("POST", "/api/sessions/vps1/nomor1/webhook", map[string]bool{"on": true}, &out)
+	if e.waha.puts != 1 {
+		t.Fatalf("pasang ulang tidak boleh memperbarui config, puts=%d", e.waha.puts)
+	}
+
+	// MCP admin: tanpa confirm tidak mengubah apa pun.
+	_, res := e.callTool(t, "/mcp/admin", "token-admin", "set_webhook", map[string]any{"session": "nomor1", "on": false, "confirm": false})
+	if text, _ := resultText(t, res); !strings.Contains(text, "Belum dijalankan") || e.waha.puts != 1 {
+		t.Fatalf("tanpa confirm harus menolak: %s", text)
+	}
+	_, res = e.callTool(t, "/mcp/admin", "token-admin", "set_webhook", map[string]any{"session": "nomor1", "on": false, "confirm": true})
+	if text, isErr := resultText(t, res); isErr || !strings.Contains(text, "off") {
+		t.Fatalf("lepas lewat MCP: %s", text)
+	}
+	hooks, _ = e.waha.configs["nomor1"]["webhooks"].([]any)
+	if len(hooks) != 1 || hookURL(hooks[0]) != "https://aplikasi-lain.example/hook" {
+		t.Fatalf("lepas hanya webhook kita: %+v", hooks)
+	}
+	// Token harian tidak punya set_webhook.
+	_, res = e.callTool(t, "/mcp", "token-harian", "set_webhook", map[string]any{"session": "nomor1", "on": true, "confirm": true})
+	if res["error"] == nil {
+		t.Fatal("set_webhook tidak boleh ada di MCP harian")
+	}
+
+	// Webhook kita dengan rahasia lama terdeteksi outdated, lalu diperbaiki.
+	e.waha.configs["nomor1"]["webhooks"] = []any{foreign, map[string]any{"url": "https://leads.example.com/webhook/waha/vps1?secret=lama", "events": []any{"message.any", "session.status"}}}
+	if st := state(); st != "outdated" {
+		t.Fatalf("rahasia lama harus outdated, dapat %s", st)
+	}
+	call("POST", "/api/sessions/vps1/nomor1/webhook", map[string]bool{"on": true}, &out)
+	hooks, _ = e.waha.configs["nomor1"]["webhooks"].([]any)
+	if len(hooks) != 2 || !strings.HasSuffix(hookURL(hooks[1]), "secret=rahasia-webhook") || state() != "on" {
+		t.Fatalf("outdated harus diganti, bukan ditambah: %+v", hooks)
+	}
+
+	// Tanpa PUBLIC_URL alamat webhook tidak diketahui.
+	e.app.Cfg.WebhookBaseURL = ""
+	if code := call("POST", "/api/sessions/vps1/nomor1/webhook", map[string]bool{"on": true}, &out); code != 502 || !strings.Contains(out.Error, "PUBLIC_URL") {
+		t.Fatalf("tanpa PUBLIC_URL harus gagal jelas: %d %+v", code, out)
+	}
+}
+
+func hookURL(h any) string {
+	m, _ := h.(map[string]any)
+	u, _ := m["url"].(string)
+	return u
 }

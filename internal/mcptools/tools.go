@@ -69,8 +69,8 @@ func NewServer(a *app.App, admin bool) *server.MCPServer {
 		"Ada beberapa nomor WhatsApp; tiap leads mencatat nomor yang memegangnya (wa_server/wa_session), jadi follow up sebaiknya dari nomor itu."
 	if admin {
 		name = "waha-leads-admin"
-		instr += " Tools admin (create_session, get_qr, restart_session, stop_session) mengubah nomor yang tersambung; " +
-			"stop_session selalu minta persetujuan pemilik dulu."
+		instr += " Tools admin (create_session, get_qr, restart_session, set_webhook, stop_session) mengubah nomor yang tersambung; " +
+			"set_webhook dan stop_session selalu minta persetujuan pemilik dulu."
 	}
 	s := server.NewMCPServer(name, "0.1.0", server.WithToolCapabilities(false), server.WithInstructions(instr))
 	registerDaily(s, a)
@@ -460,6 +460,36 @@ func registerAdmin(s *server.MCPServer, a *app.App) {
 	})
 
 	// 14. stop_session
+	s.AddTool(mcp.NewTool("set_webhook",
+		mcp.WithDescription("Pasang (on=true) atau lepas (on=false) webhook sistem ini di satu sesi WAHA, supaya chat nomor itu tercatat sebagai leads. "+
+			"Webhook lain di sesi itu dibiarkan. Status webhook tiap sesi ada di list_accounts (webhook: on/off/outdated). "+
+			"Sesi yang sedang jalan akan di-restart WAHA sebentar. Server WAHA bisa dipakai bersama aplikasi lain, jadi pasang hanya di nomor untuk leads. "+
+			"WAJIB minta persetujuan pemilik dulu, lalu panggil dengan confirm=true."),
+		optServer, optSession("Nama sesi."),
+		mcp.WithBoolean("on", mcp.Required(), mcp.Description("true = pasang, false = lepas.")),
+		mcp.WithBoolean("confirm", mcp.Required(), mcp.Description("Harus true, setelah pemilik setuju.")),
+		mcp.WithDestructiveHintAnnotation(false),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		srv, _, err := a.Client(req.GetString("server", ""))
+		if err != nil {
+			return errResult(err)
+		}
+		session, on := req.GetString("session", ""), req.GetBool("on", false)
+		what := "dilepas"
+		if on {
+			what = "dipasang"
+		}
+		if !req.GetBool("confirm", false) {
+			return mcp.NewToolResultText(fmt.Sprintf("Belum dijalankan. Webhook di sesi %s/%s akan %s (sesi di-restart sebentar). "+
+				"Minta persetujuan pemilik, lalu panggil lagi dengan confirm=true.", srv, session, what)), nil
+		}
+		st, err := a.SetWebhook(ctx, srv, session, on)
+		if err != nil {
+			return errResult(err)
+		}
+		return mcp.NewToolResultText(fmt.Sprintf("Webhook di sesi %s/%s %s. Status sekarang: %s.", srv, session, what, st)), nil
+	})
+
 	s.AddTool(mcp.NewTool("stop_session",
 		mcp.WithDescription("Matikan sesi. Dengan logout=true, nomor juga dikeluarkan dari WAHA dan harus scan QR ulang. "+
 			"WAJIB minta persetujuan pemilik dulu, lalu panggil dengan confirm=true."),

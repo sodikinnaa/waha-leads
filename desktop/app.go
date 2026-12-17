@@ -130,6 +130,7 @@ type Account struct {
 	Phone    string `json:"phone"`
 	PushName string `json:"push_name"`
 	Error    string `json:"error"`
+	Webhook  string `json:"webhook"`
 }
 
 type Lead struct {
@@ -257,6 +258,11 @@ func (a *App) CreateSession(server, session string) error {
 func (a *App) QR(server, session string) (*QR, error) {
 	var out QR
 	return &out, a.call(http.MethodGet, "/api/sessions/"+url.PathEscape(server)+"/"+url.PathEscape(session)+"/qr", nil, &out)
+}
+
+func (a *App) SetWebhook(server, session string, on bool) (map[string]string, error) {
+	out := map[string]string{}
+	return out, a.call(http.MethodPost, "/api/sessions/"+url.PathEscape(server)+"/"+url.PathEscape(session)+"/webhook", map[string]bool{"on": on}, &out)
 }
 
 func (a *App) SessionAction(server, session, action string) error {

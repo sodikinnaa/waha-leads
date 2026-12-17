@@ -66,9 +66,9 @@ const messages: Record<number, Message[]> = {
 };
 
 let accounts: Account[] = [
-  { server: "vps1", session: "nomor1", status: "WORKING", phone: "6281200000001", push_name: "Siap Digital", error: "" },
-  { server: "vps1", session: "nomor2", status: "WORKING", phone: "6281200000002", push_name: "Siap Digital CS", error: "" },
-  { server: "vps1", session: "nomor3", status: "SCAN_QR_CODE", phone: "", push_name: "", error: "" },
+  { server: "vps1", session: "nomor1", status: "WORKING", phone: "6281200000001", push_name: "Siap Digital", error: "", webhook: "on" },
+  { server: "vps1", session: "nomor2", status: "WORKING", phone: "6281200000002", push_name: "Siap Digital CS", error: "", webhook: "off" },
+  { server: "vps1", session: "nomor3", status: "SCAN_QR_CODE", phone: "", push_name: "", error: "", webhook: "outdated" },
 ];
 
 let servers: ServerInfo[] = [
@@ -141,6 +141,10 @@ export const mockApi: Api = {
         ).join("")}</svg>`,
       ),
     }),
+  SetWebhook: async (server, session, on) => {
+    accounts = accounts.map((a) => (a.server === server && a.session === session ? { ...a, webhook: on ? "on" : "off" } : a));
+    return wait({ webhook: on ? "on" : "off" }, 500);
+  },
   Servers: () => wait(servers),
   AddServer: async (inp) => {
     await wait(null, 700);

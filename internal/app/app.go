@@ -152,6 +152,8 @@ type Account struct {
 	Phone    string `json:"phone,omitempty"`
 	PushName string `json:"push_name,omitempty"`
 	Error    string `json:"error,omitempty"`
+	// Webhook sistem ini di sesi: on, off, outdated, unknown.
+	Webhook string `json:"webhook,omitempty"`
 }
 
 // Accounts mengambil semua sesi dari semua server secara paralel.
@@ -165,21 +167,25 @@ func (a *App) Accounts(ctx context.Context) []Account {
 		wg.Add(1)
 		go func(name string, c *waha.Client) {
 			defer wg.Done()
+			var list []Account
 			sess, err := c.ListSessions(ctx)
-			mu.Lock()
-			defer mu.Unlock()
 			if err != nil {
-				out = append(out, Account{Server: name, Error: err.Error()})
-				return
+				list = []Account{{Server: name, Error: err.Error()}}
 			}
 			for _, s := range sess {
-				acc := Account{Server: name, Session: s.Name, Status: s.Status}
+				acc := Account{Server: name, Session: s.Name, Status: s.Status, Webhook: WebhookUnknown}
 				if s.Me != nil {
 					acc.Phone = phone.FromChatID(s.Me.ID)
 					acc.PushName = s.Me.PushName
 				}
-				out = append(out, acc)
+				if cfg, err := sessionConfig(ctx, c, s); err == nil {
+					acc.Webhook = a.webhookState(name, cfg)
+				}
+				list = append(list, acc)
 			}
+			mu.Lock()
+			out = append(out, list...)
+			mu.Unlock()
 		}(name, c)
 	}
 	wg.Wait()

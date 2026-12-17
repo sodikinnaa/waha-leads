@@ -310,6 +310,22 @@ func Handler(a *app.App) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, qr)
 	}))
+	// Pasang / lepas webhook sistem ini di satu sesi. Lebih spesifik dari {action}.
+	mux.Handle("POST /api/sessions/{server}/{session}/webhook", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			On bool `json:"on"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body tidak valid"})
+			return
+		}
+		st, err := a.SetWebhook(r.Context(), r.PathValue("server"), r.PathValue("session"), in.On)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"webhook": st})
+	}))
 	mux.Handle("POST /api/sessions/{server}/{session}/{action}", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		_, c, err := a.Client(r.PathValue("server"))
 		if err != nil {

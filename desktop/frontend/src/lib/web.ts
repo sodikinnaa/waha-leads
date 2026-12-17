@@ -116,6 +116,7 @@ export const webApi: Api = {
   QR: (server, session) => request("GET", `/api/sessions/${enc(server)}/${enc(session)}/qr`),
   SessionAction: (server, session, action) =>
     request("POST", `/api/sessions/${enc(server)}/${enc(session)}/${enc(action)}`),
+  SetWebhook: (server, session, on) => request("POST", `/api/sessions/${enc(server)}/${enc(session)}/webhook`, { on }),
   Servers: () => request("GET", "/api/servers"),
   AddServer: (input) => request("POST", "/api/servers", input),
   UpdateServer: (name, input) => request("PUT", `/api/servers/${enc(name)}`, input),
