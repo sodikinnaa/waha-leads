@@ -33,6 +33,27 @@ npm run dev
 
 Kalau dibuka di browser biasa, aplikasi memakai data contoh fiktif (`src/lib/mock.ts`) dan password apa saja bisa masuk.
 
+## Tes
+
+**Sambungan ke backend** (fungsi Go yang dipakai tampilan, ke backend yang sedang jalan dan WAHA asli). Tes ini membuat server `e2edesk` dan satu sesi, lalu menghapusnya. Tidak ada pesan WhatsApp yang terkirim, dan pengaturan aplikasi di komputer kamu tidak tersentuh.
+
+```bash
+cd desktop
+E2E_BASE_URL=https://leads.siapdigital.id E2E_ADMIN_PASS=... \
+E2E_WAHA_URL=http://waha:3000 E2E_WAHA_KEY=... \
+E2E_WAHA_DIRECT_URL=...   # opsional: alamat WAHA dari komputer ini, supaya sesi tes ikut dihapus
+go test -tags e2e -v .
+```
+
+**Interaksi tampilan** (mode contoh, tanpa backend): ubah status, simpan catatan, jadwal follow up, pencarian, tab status, kelola nomor dan server, keluar.
+
+```bash
+cd desktop/frontend
+npm run build && (npx vite preview --port 4173 &)
+pip install playwright && python -m playwright install chromium   # sekali saja
+python tests/ui_check.py
+```
+
 ## Warna brand
 
 Warna masih sementara (hijau tua `#0f5c4c` di atas kertas krem). Ganti di `frontend/src/index.css` bagian `@theme` dengan warna dan font brand Siap Digital.

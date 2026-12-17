@@ -7,7 +7,7 @@
 //	go test -tags e2e -v ./e2e
 //
 // E2E_WAHA_URL adalah alamat WAHA dilihat DARI BACKEND. Tes ini membuat server
-// "e2e" dan sesi "e2e1", lalu menghapusnya lagi di akhir. Tidak ada pesan yang
+// "e2e" dan sesi sess, lalu menghapusnya lagi di akhir. Tidak ada pesan yang
 // terkirim ke WhatsApp.
 package e2e
 
@@ -187,14 +187,17 @@ func TestEndToEnd(t *testing.T) {
 	if n := len(toolNames(t, adm)); n != 14 {
 		t.Fatalf("MCP admin harus 14 tools, dapat %d", n)
 	}
-	text, isErr, imgs := call(t, adm, "create_session", map[string]any{"server": "e2e", "session": "e2e1"})
+	// Nama unik: logout di WAHA tidak menghapus sesi, jadi sisa tes lama bisa bentrok.
+	sess := fmt.Sprintf("e2e%d", time.Now().Unix()%1000000)
+	defer deleteWAHASession(t, sess, wahaKey)
+	text, isErr, imgs := call(t, adm, "create_session", map[string]any{"server": "e2e", "session": sess})
 	if isErr {
 		t.Fatalf("create_session ke WAHA asli: %s", text)
 	}
 	t.Logf("create_session: %s (gambar QR: %d)", text, len(imgs))
 	defer func() {
-		text, isErr, _ := call(t, adm, "stop_session", map[string]any{"server": "e2e", "session": "e2e1", "logout": true, "confirm": true})
-		t.Logf("bersih-bersih logout e2e1: %s (error=%v)", text, isErr)
+		text, isErr, _ := call(t, adm, "stop_session", map[string]any{"server": "e2e", "session": sess, "logout": true, "confirm": true})
+		t.Logf("bersih-bersih logout %s: %s (error=%v)", sess, text, isErr)
 	}()
 
 	// Sesi baru terlihat di list_accounts dengan status dari WAHA asli.
@@ -204,7 +207,7 @@ func TestEndToEnd(t *testing.T) {
 		var accs []struct{ Server, Session, Status string }
 		json.Unmarshal([]byte(text), &accs)
 		for _, a := range accs {
-			if a.Server == "e2e" && a.Session == "e2e1" {
+			if a.Server == "e2e" && a.Session == sess {
 				status = a.Status
 			}
 		}
@@ -213,13 +216,13 @@ func TestEndToEnd(t *testing.T) {
 		}
 		time.Sleep(3 * time.Second)
 	}
-	t.Logf("status sesi e2e1 di WAHA asli: %s", status)
+	t.Logf("status sesi %s di WAHA asli: %s", sess, status)
 	if status == "" {
-		t.Fatal("sesi e2e1 tidak muncul di list_accounts")
+		t.Fatalf("sesi %s tidak muncul di list_accounts", sess)
 	}
 
 	// QR (hanya ada kalau WAHA berhasil terhubung ke server WhatsApp).
-	text, isErr, imgs = call(t, adm, "get_qr", map[string]any{"server": "e2e", "session": "e2e1"})
+	text, isErr, imgs = call(t, adm, "get_qr", map[string]any{"server": "e2e", "session": sess})
 	if len(imgs) == 1 {
 		if imgs[0].MIMEType != "image/png" || len(imgs[0].Data) < 100 {
 			t.Fatalf("QR tidak valid: %s %d", imgs[0].MIMEType, len(imgs[0].Data))
@@ -231,7 +234,7 @@ func TestEndToEnd(t *testing.T) {
 
 	// Webhook terpasang di sesi WAHA (dicek lewat WAHA langsung kalau alamatnya bisa dijangkau dari sini).
 	if direct := os.Getenv("E2E_WAHA_DIRECT_URL"); direct != "" {
-		req, _ := http.NewRequest("GET", strings.TrimRight(direct, "/")+"/api/sessions/e2e1", nil)
+		req, _ := http.NewRequest("GET", strings.TrimRight(direct, "/")+"/api/sessions/"+sess, nil)
 		req.Header.Set("X-Api-Key", wahaKey)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -254,11 +257,11 @@ func TestEndToEnd(t *testing.T) {
 	}
 
 	// stop_session tanpa confirm tidak menjalankan apa-apa.
-	text, _, _ = call(t, adm, "stop_session", map[string]any{"server": "e2e", "session": "e2e1", "confirm": false})
+	text, _, _ = call(t, adm, "stop_session", map[string]any{"server": "e2e", "session": sess, "confirm": false})
 	if !strings.Contains(text, "Belum dijalankan") {
 		t.Fatalf("stop tanpa confirm harus ditahan: %s", text)
 	}
-	text, isErr, _ = call(t, adm, "restart_session", map[string]any{"server": "e2e", "session": "e2e1"})
+	text, isErr, _ = call(t, adm, "restart_session", map[string]any{"server": "e2e", "session": sess})
 	if isErr {
 		t.Fatalf("restart_session ke WAHA asli: %s", text)
 	}
@@ -266,12 +269,12 @@ func TestEndToEnd(t *testing.T) {
 
 	// Kalau sesi belum login, perintah chat harus gagal dengan pesan yang jelas, bukan crash.
 	if status != "WORKING" {
-		text, isErr, _ = call(t, daily, "list_chats", map[string]any{"server": "e2e", "session": "e2e1"})
+		text, isErr, _ = call(t, daily, "list_chats", map[string]any{"server": "e2e", "session": sess})
 		if !isErr {
 			t.Fatalf("list_chats di sesi belum login harus error: %s", text)
 		}
 		t.Logf("list_chats di sesi belum login: %s", firstLine(text))
-		text, isErr, _ = call(t, daily, "send_message", map[string]any{"server": "e2e", "session": "e2e1", "to": "081234567890", "text": "tes"})
+		text, isErr, _ = call(t, daily, "send_message", map[string]any{"server": "e2e", "session": sess, "to": "081234567890", "text": "tes"})
 		if !isErr {
 			t.Fatalf("send_message di sesi belum login harus error: %s", text)
 		}
@@ -309,4 +312,22 @@ func firstLine(s string) string {
 		return s[:200]
 	}
 	return s
+}
+
+// deleteWAHASession menghapus sesi tes langsung di WAHA, kalau alamatnya diketahui.
+func deleteWAHASession(t *testing.T, name, key string) {
+	direct := strings.TrimRight(os.Getenv("E2E_WAHA_DIRECT_URL"), "/")
+	if direct == "" {
+		t.Logf("E2E_WAHA_DIRECT_URL kosong: sesi %s masih ada di WAHA, hapus manual kalau perlu", name)
+		return
+	}
+	req, _ := http.NewRequest(http.MethodDelete, direct+"/api/sessions/"+name, nil)
+	req.Header.Set("X-Api-Key", key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Logf("hapus sesi %s di WAHA: %v", name, err)
+		return
+	}
+	resp.Body.Close()
+	t.Logf("sesi %s dihapus dari WAHA (%d)", name, resp.StatusCode)
 }
