@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -74,7 +75,8 @@ func NewServer(a *app.App, admin bool) *server.MCPServer {
 		instr += " Tools admin (create_session, get_qr, restart_session, set_webhook, stop_session, set_autosend) mengubah nomor yang tersambung " +
 			"atau pengiriman otomatis; set_webhook, stop_session, dan set_autosend selalu minta persetujuan pemilik dulu."
 	}
-	s := server.NewMCPServer(name, "0.1.0", server.WithToolCapabilities(false), server.WithInstructions(instr))
+	// Versi = revisi rilis, supaya klien tahu daftar tools mungkin berubah.
+	s := server.NewMCPServer(name, "1.0.0+"+revision, server.WithToolCapabilities(false), server.WithInstructions(instr))
 	registerDaily(s, a)
 	registerAutoSendDaily(s, a)
 	if admin {
@@ -392,8 +394,12 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 		} else {
 			rows := make([]compactLead, len(list))
 			for i, l := range list {
+				wc := l.WACheck
+				if wc == "" {
+					wc = "belum"
+				}
 				rows[i] = compactLead{ID: l.ID, Name: l.Name, Phone: l.Phone, Label: l.Category, Status: l.Status,
-					WACheck: l.WACheck, Holder: l.WASession, HasDraft: l.Draft != "", Followup: l.NextFollowup}
+					WACheck: wc, Holder: l.WASession, HasDraft: l.Draft != "", Followup: l.NextFollowup}
 			}
 			out["leads"] = rows
 		}
@@ -675,7 +681,7 @@ type compactLead struct {
 	Phone    string `json:"nomor"`
 	Label    string `json:"label,omitempty"`
 	Status   string `json:"status"`
-	WACheck  string `json:"wa_check,omitempty"`
+	WACheck  string `json:"wa_check"` // ok / invalid / belum
 	Holder   string `json:"pemegang,omitempty"`
 	HasDraft bool   `json:"ada_pesan,omitempty"`
 	Followup string `json:"follow_up,omitempty"`
@@ -689,3 +695,15 @@ func compactJSON(v any) (*mcp.CallToolResult, error) {
 	}
 	return mcp.NewToolResultText(string(b)), nil
 }
+
+// revision: 7 karakter commit build (dari info VCS Go), "dev" kalau tidak ada.
+var revision = func() string {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range bi.Settings {
+			if s.Key == "vcs.revision" && len(s.Value) >= 7 {
+				return s.Value[:7]
+			}
+		}
+	}
+	return "dev"
+}()
