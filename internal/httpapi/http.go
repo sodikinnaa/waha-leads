@@ -198,6 +198,26 @@ func Handler(a *app.App) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"until": until, "leads": list})
 	}))
 
+	// Info koneksi MCP untuk halaman "Akses MCP". Hanya admin; sesi admin
+	// sendiri sudah bisa membuka /mcp/admin, jadi ini bukan tambahan hak.
+	mux.Handle("GET /api/mcp", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		base := a.Cfg.PublicURL
+		if base == "" {
+			scheme := "https"
+			if r.TLS == nil && r.Header.Get("X-Forwarded-Proto") == "" {
+				scheme = "http"
+			}
+			base = scheme + "://" + r.Host
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, map[string]any{
+			"endpoints": []map[string]string{
+				{"kind": "daily", "url": base + "/mcp", "token": a.Cfg.MCPToken},
+				{"kind": "admin", "url": base + "/mcp/admin", "token": a.Cfg.MCPAdminToken},
+			},
+		})
+	}))
+
 	// Server WAHA
 	mux.Handle("GET /api/servers", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		list, err := a.ListServers(r.Context())

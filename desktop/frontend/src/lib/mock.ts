@@ -163,6 +163,13 @@ export const mockApi: Api = {
         : a,
     );
   },
+  McpInfo: () =>
+    wait({
+      endpoints: [
+        { kind: "daily" as const, url: "https://leads.contoh.id/mcp", token: "contoh-token-harian-0123456789abcdef" },
+        { kind: "admin" as const, url: "https://leads.contoh.id/mcp/admin", token: "contoh-token-admin-fedcba9876543210" },
+      ],
+    }),
 };
 
 export const mockLoggedIn = () => loggedIn;
