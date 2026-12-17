@@ -12,8 +12,8 @@ import (
 	"github.com/sodikinnaa/waha-leads/internal/store"
 )
 
-// WIB: jam aktif auto kirim dihitung dalam waktu Indonesia Barat.
-var WIB = time.FixedZone("WIB", 7*3600)
+// WIB: jam aktif auto kirim dan statistik harian memakai waktu Indonesia Barat.
+var WIB = store.WIB
 
 // SetClock mengganti sumber waktu (untuk tes).
 func (a *App) SetClock(now func() time.Time) { a.now = now }
@@ -150,7 +150,9 @@ type AutoSendStatus struct {
 	Events []AutoEvent       `json:"events"`
 }
 
-func (a *App) logAuto(e AutoEvent) {
+// logAuto menyimpan kejadian auto kirim: di memori untuk ditampilkan langsung,
+// dan di database supaya statistik harian tetap ada setelah server restart.
+func (a *App) logAuto(ctx context.Context, e AutoEvent) {
 	e.At = a.now().In(WIB).Format(time.RFC3339)
 	a.autoMu.Lock()
 	a.autoEvents = append([]AutoEvent{e}, a.autoEvents...)
@@ -158,6 +160,8 @@ func (a *App) logAuto(e AutoEvent) {
 		a.autoEvents = a.autoEvents[:30]
 	}
 	a.autoMu.Unlock()
+	a.logSend(ctx, store.Event{Source: store.SourceAuto, OK: e.OK, LeadID: e.LeadID,
+		Server: e.Server, Session: e.Session, Detail: e.Message})
 	slog.Info("auto kirim", "nomor", e.Server+"/"+e.Session, "leads", e.LeadID, "ok", e.OK, "pesan", e.Message)
 }
 
@@ -209,15 +213,29 @@ func (a *App) AutoSendStatus(ctx context.Context) (*AutoSendStatus, error) {
 
 // ---- Worker ----
 
-// RunAutoSend memeriksa antrian tiap menit sampai ctx selesai.
+// KeepEvents: riwayat statistik disimpan selama ini, lalu dibuang supaya
+// database tidak tumbuh tanpa batas.
+const KeepEvents = 120
+
+// RunAutoSend memeriksa antrian tiap menit sampai ctx selesai, dan sekali
+// sehari membuang riwayat statistik yang sudah terlalu tua.
 func (a *App) RunAutoSend(ctx context.Context) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
+	purged := ""
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			if day := store.Day(a.now()); day != purged {
+				purged = day
+				if n, err := a.Store.PurgeEvents(ctx, a.now(), KeepEvents); err != nil {
+					slog.Warn("gagal membersihkan riwayat statistik", "error", err)
+				} else if n > 0 {
+					slog.Info("riwayat statistik lama dibuang", "baris", n, "simpan_hari", KeepEvents)
+				}
+			}
 			a.AutoSendTick(ctx)
 		}
 	}
@@ -265,7 +283,7 @@ func (a *App) autoSendOne(ctx context.Context, n store.Account) bool {
 			return false
 		}
 		if err != nil {
-			a.logAuto(AutoEvent{Server: n.Server, Session: n.Session, Message: err.Error()})
+			a.logAuto(ctx, AutoEvent{Server: n.Server, Session: n.Session, Message: err.Error()})
 			return false
 		}
 		ev := AutoEvent{Server: n.Server, Session: n.Session, LeadID: l.ID, Name: l.Name, Phone: l.Phone}
@@ -276,20 +294,21 @@ func (a *App) autoSendOne(ctx context.Context, n store.Account) bool {
 				_ = a.Store.SetWACheck(ctx, l.Phone, "invalid", a.now())
 				_ = a.Store.SetAutoError(ctx, l.ID, msg)
 				ev.Message = "dilewati: " + msg
-				a.logAuto(ev)
+				a.logAuto(ctx, ev)
 				skip = append(skip, l.ID)
 				continue
 			}
 			// Masalah di nomor/server (sesi mati, jeda, jaringan): coba lagi putaran berikutnya.
 			ev.Message = "ditunda: " + msg
-			a.logAuto(ev)
+			a.logAuto(ctx, ev)
 			return false
 		}
 		_ = a.Store.SetWACheck(ctx, l.Phone, "ok", a.now())
+		a.markAutoSend(prev.ConfirmCode)
 		msg, _, err := a.ConfirmSend(ctx, prev.ConfirmCode)
 		if err != nil && msg == nil {
 			ev.Message = "gagal kirim: " + err.Error()
-			a.logAuto(ev)
+			a.logAuto(ctx, ev)
 			return false
 		}
 		if err := a.Store.MarkAutoSent(ctx, l.ID, prev.Server, prev.Session, a.now()); err != nil {
@@ -298,7 +317,7 @@ func (a *App) autoSendOne(ctx context.Context, n store.Account) bool {
 			ev.Message = "terkirim"
 		}
 		ev.OK = true
-		a.logAuto(ev)
+		a.logAuto(ctx, ev)
 		return true
 	}
 	return false

@@ -387,6 +387,23 @@ func (a *App) AutoSendStatus() (any, error) {
 	return out, a.call(http.MethodGet, "/api/autosend", nil, &out)
 }
 
+// Stats: ringkasan monitoring. day kosong = hari ini (WIB).
+func (a *App) Stats(day string, days int) (any, error) {
+	q := url.Values{}
+	if day != "" {
+		q.Set("day", day)
+	}
+	if days > 0 {
+		q.Set("days", strconv.Itoa(days))
+	}
+	path := "/api/stats"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out any
+	return out, a.call(http.MethodGet, path, nil, &out)
+}
+
 func (a *App) SetAutoSend(cfg map[string]any) (any, error) {
 	var out any
 	return out, a.call(http.MethodPut, "/api/autosend", cfg, &out)

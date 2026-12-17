@@ -32,7 +32,7 @@ Harian:
 
 Admin: `create_session` (buat nomor baru + QR), `get_qr`, `restart_session`, `set_webhook` dan `stop_session` (keduanya wajib `confirm=true`).
 
-**Automation di MCP hanya-baca.** Lewat MCP hanya bisa melihat: `list_templates`, `render_template`, `autosend_status` (nomor pengirim, jeda, jam aktif, antrian, log), dan `list_leads ada_pesan=true` (leads yang sudah dipasangi pesan). Mengubah template, memasang pesan ke leads, dan menyalakan/mematikan rotator hanya dari dashboard. `update_lead` tidak menerima `draft`, dan kolom `pesan`/`template` di `import_leads` lewat MCP diabaikan.
+**Automation di MCP hanya-baca.** Lewat MCP hanya bisa melihat: `list_templates`, `render_template`, `autosend_status` (nomor pengirim, jeda, jam aktif, antrian, log), `stats` (ringkasan monitoring harian), dan `list_leads ada_pesan=true` (leads yang sudah dipasangi pesan). Mengubah template, memasang pesan ke leads, dan menyalakan/mematikan rotator hanya dari dashboard. `update_lead` tidak menerima `draft`, dan kolom `pesan`/`template` di `import_leads` lewat MCP diabaikan.
 
 **Connector claude.ai.** Connector claude.ai (Settings → Connectors) tidak bisa mengirim header `Authorization`, jadi tersedia URL dengan token di path: `/mcp/k/<MCP_TOKEN>` dan `/mcp/admin/k/<MCP_ADMIN_TOKEN>` (token salah = 404). URL lengkapnya ada di halaman Akses MCP. Perlakukan URL ini seperti password.
 
@@ -123,6 +123,14 @@ go test -tags e2e -v ./e2e
 ```
 
 Tes memakai WAHA palsu dan menguji: token harian tidak bisa membuka admin, login admin, alur kirim dua langkah, jeda kontak dingin, find_unreplied, impor CSV, webhook, follow up, API admin, tambah/ubah/hapus server dengan tes koneksi, dan enkripsi API key di database.
+
+## Ringkasan monitoring
+
+Halaman **Ringkasan** menjawab "hari ini jalan atau macet" dalam satu layar: pesan auto kirim yang terkirim (beserta kapasitas per hari), yang gagal, balasan masuk, kiriman manual, leads baru, dan perubahan status jadi minat/deal/tidak minat. Di bawahnya: hasil per nomor WhatsApp hari itu (terkirim, gagal, terakhir kirim, error terakhir) untuk memantau kesehatan tiap nomor, tren 7/14/30 hari terkirim vs balasan, corong leads (semua → sudah dichat → membalas → minat → deal) dengan persentase tiap tahap, dan daftar kegagalan terakhir beserta alasannya. Tanggalnya bisa dimundurkan untuk melihat hari sebelumnya.
+
+Semua angka dihitung dalam WIB. Agar riwayat tidak hilang saat server restart, tiap percobaan kirim (berhasil maupun gagal beserta alasannya) dan tiap perubahan status dicatat permanen di tabel `events`; balasan dihitung dari tabel `messages` dan leads baru dari `leads.created_at`. Riwayat lebih tua dari 120 hari dibuang otomatis sekali sehari.
+
+API: `GET /api/stats?day=YYYY-MM-DD&days=N` (keduanya opsional; default hari ini dan 14 hari). Lewat MCP tersedia hanya-baca sebagai tool `stats`.
 
 ## Dashboard web
 

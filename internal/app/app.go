@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"sort"
 	"strings"
@@ -276,6 +277,19 @@ type pendingSend struct {
 	Server, Session, ChatID, Text string
 	Cold                          bool
 	Expires                       time.Time
+	// Auto: pratinjau ini dibuat auto kirim, bukan orang. Dipakai supaya
+	// statistik tidak menghitungnya dua kali sebagai kiriman manual.
+	Auto bool
+}
+
+// markAutoSend menandai pratinjau sebagai milik auto kirim.
+func (a *App) markAutoSend(code string) {
+	a.mu.Lock()
+	if p, ok := a.pending[code]; ok {
+		p.Auto = true
+		a.pending[code] = p
+	}
+	a.mu.Unlock()
 }
 
 type SendPreview struct {
@@ -387,10 +401,33 @@ func (a *App) ConfirmSend(ctx context.Context, code string) (*waha.Message, *pen
 	if err != nil {
 		return nil, nil, err
 	}
+	if !p.Auto {
+		// Kiriman auto dicatat di autoSendOne, lengkap dengan alasan gagalnya.
+		a.logSend(ctx, store.Event{Source: store.SourceManual, OK: true,
+			LeadID: a.leadIDByChat(ctx, p.ChatID), Server: p.Server, Session: p.Session,
+			Detail: "terkirim"})
+	}
 	if err := a.Store.RecordSend(ctx, p.Server, p.Session, p.ChatID, p.Cold, a.now()); err != nil {
 		return msg, &p, fmt.Errorf("terkirim, tapi gagal dicatat: %w", err)
 	}
 	return msg, &p, nil
+}
+
+// leadIDByChat mencari leads dari chatId. 0 kalau nomornya bukan leads.
+func (a *App) leadIDByChat(ctx context.Context, chatID string) int64 {
+	l, err := a.Store.GetLeadByPhone(ctx, phone.FromChatID(chatID))
+	if err != nil || l == nil {
+		return 0
+	}
+	return l.ID
+}
+
+// logSend mencatat satu percobaan kirim ke riwayat permanen.
+func (a *App) logSend(ctx context.Context, e store.Event) {
+	e.Kind = store.EventSend
+	if err := a.Store.LogEvent(ctx, e, a.now()); err != nil {
+		slog.Warn("gagal mencatat statistik kirim", "error", err)
+	}
 }
 
 func (a *App) checkColdInterval(ctx context.Context, server, session string) error {

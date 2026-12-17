@@ -1,5 +1,5 @@
 // Data contoh untuk mengerjakan tampilan di browser. Semua nama dan nomor fiktif.
-import { queueable, renderTemplate } from "./api";
+import { STATUSES, queueable, renderTemplate } from "./api";
 import type { Account, Api, AutoEvent, AutoSendConfig, AutoSendStatus, Lead, LeadPatch, Message, NumberCheck, ServerInfo, Status, Template } from "./api";
 
 const now = Math.floor(Date.now() / 1000);
@@ -96,6 +96,65 @@ const mockStatus = (): AutoSendStatus => {
     now: new Date().toISOString(),
     numbers: autosend.numbers.map((n) => ({ server: n.Server, session: n.Session, last_sent: autoEvents[0].at, next_at: new Date(Date.now() + 10 * 60_000).toISOString() })),
     events: autoEvents,
+  };
+};
+
+// Ringkasan contoh: corong diambil dari data leads di atas supaya cocok dengan
+// halaman Leads; tren dibuat dari rumus tetap (bukan acak) agar tampilan stabil.
+const mockStats = (dayStr: string, days: number) => {
+  const count = (s: Status) => leads.filter((l) => l.status === s).length;
+  const deal = count("deal");
+  const minat = count("minat") + deal;
+  const membalas = count("membalas") + count("tidak_minat") + minat;
+  // Acak semu tapi tetap: tampilan tidak berubah-ubah tiap render.
+  const seed = (n: number) => {
+    const x = Math.sin(n * 12.9898) * 43758.5453;
+    return x - Math.floor(x);
+  };
+  const series = Array.from({ length: days }, (_, i) => {
+    const d = new Date(dayStr + "T00:00:00Z");
+    d.setUTCDate(d.getUTCDate() - (days - 1 - i));
+    const iso = d.toISOString().slice(0, 10);
+    const weekend = d.getUTCDay() === 0 || d.getUTCDay() === 6;
+    const sent = weekend ? 2 + Math.floor(seed(i) * 4) : 6 + Math.floor(seed(i) * 8);
+    return {
+      day: iso,
+      sent,
+      failed: seed(i + 7) > 0.72 ? 1 + Math.floor(seed(i + 13) * 2) : 0,
+      replies: Math.round(sent * (0.1 + seed(i + 100) * 0.25)),
+    };
+  });
+  const capacity = Math.round(((autosend.end_hour - autosend.start_hour) * 60) / Math.max(autosend.interval_minutes, 1)) * autosend.numbers.length;
+  const last = series[series.length - 1];
+  if (capacity > 0) last.sent = Math.min(last.sent, capacity);
+  return {
+    day: dayStr,
+    now: new Date().toISOString(),
+    days,
+    today: {
+      sent_auto: last.sent, failed_auto: last.failed, sent_manual: 2, replies: last.replies,
+      new_leads: 0, minat: 1, deal: 0, tidak_minat: 1,
+    },
+    numbers: autosend.numbers.map((n, i) => ({
+      server: n.Server, session: n.Session,
+      sent: Math.max(0, Math.round(last.sent / Math.max(autosend.numbers.length, 1)) - i),
+      failed: i === 0 ? last.failed : 0,
+      last_sent: autoEvents[0].at,
+      last_error: i === 0 && last.failed ? "dilewati: nomor 6281234567899 tidak terdaftar di WhatsApp" : "",
+    })),
+    series,
+    funnel: {
+      total: leads.length, dichat: count("sudah_dichat") + membalas, membalas, minat, deal,
+      tidak_minat: count("tidak_minat"),
+      status: Object.fromEntries(STATUSES.map((s) => [s.value, count(s.value)])),
+    },
+    failures: autoEvents
+      .filter((e) => !e.ok)
+      .map((e) => ({ at: e.at, source: "auto", ok: false, lead_id: e.lead_id, name: e.name, phone: e.phone, server: e.server, session: e.session, detail: e.message })),
+    queued: mockQueued(),
+    autosend_active: mockStatus().active,
+    autosend_enabled: autosend.enabled,
+    capacity_per_day: capacity,
   };
 };
 
@@ -254,6 +313,7 @@ export const mockApi: Api = {
     });
     return wait({ updated }, 400);
   },
+  Stats: (day, days) => wait(mockStats(day || today, days > 0 ? days : 14)),
   AutoSendStatus: () => wait(mockStatus()),
   SetAutoSend: async (cfg) => {
     if (cfg.interval_minutes < 60) throw "jeda per nomor minimal 60 menit";

@@ -35,6 +35,14 @@
   --color-st-tidak: #a1443a;
   --color-st-deal: #0f5c4c;
 
+  /*
+    Warna isian grafik. Bukan --color-accent: accent terlalu gelap dan kurang
+    pekat untuk dipakai sebagai bidang data. Pasangan ini lolos pemeriksaan
+    keterbacaan untuk buta warna (deutan/protan) di atas latar putih.
+  */
+  --color-chart-sent: #1f8a5b;
+  --color-chart-reply: #3f6fb0;
+
   --text-xs: 11px;
   --text-sm: 12px;
   --text-base: 13px;

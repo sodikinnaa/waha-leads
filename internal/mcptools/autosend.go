@@ -114,4 +114,20 @@ func registerAutoSendDaily(s *server.MCPServer, a *app.App) {
 		}
 		return jsonResult(st)
 	})
+
+	s.AddTool(mcp.NewTool("stats",
+		mcp.WithDescription("Ringkasan monitoring (hanya baca). Angka satu hari WIB: pesan auto kirim terkirim & gagal, kiriman manual, "+
+			"balasan masuk, leads baru, serta perubahan status jadi minat/deal/tidak minat. Juga hasil per nomor WhatsApp hari itu "+
+			"(terkirim, gagal, terakhir kirim, error terakhir), tren beberapa hari terakhir, corong leads (total, dichat, membalas, minat, deal), "+
+			"kegagalan terakhir beserta alasannya, antrian, dan kapasitas kiriman per hari dengan pengaturan sekarang."),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithString("day", mcp.Description("Tanggal WIB, format YYYY-MM-DD. Default hari ini.")),
+		mcp.WithNumber("days", mcp.Description("Panjang tren dalam hari, 1-90. Default 14.")),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		st, err := a.Stats(ctx, strings.TrimSpace(req.GetString("day", "")), req.GetInt("days", 14))
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonResult(st)
+	})
 }
