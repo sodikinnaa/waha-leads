@@ -400,11 +400,24 @@ func (f LeadFilter) where() ([]string, []any) {
 	return f.Account.where(where, args)
 }
 
-func (s *Store) ListLeads(ctx context.Context, f LeadFilter, limit int) ([]Lead, error) {
+// CountLeads: jumlah leads yang cocok dengan filter.
+func (s *Store) CountLeads(ctx context.Context, f LeadFilter) (int, error) {
 	where, args := f.where()
-	args = append(args, limit)
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM leads WHERE `+strings.Join(where, " AND "), args...).Scan(&n)
+	return n, err
+}
+
+func (s *Store) ListLeads(ctx context.Context, f LeadFilter, limit int) ([]Lead, error) {
+	return s.ListLeadsPage(ctx, f, limit, 0)
+}
+
+// ListLeadsPage: seperti ListLeads, mulai dari baris ke-offset.
+func (s *Store) ListLeadsPage(ctx context.Context, f LeadFilter, limit, offset int) ([]Lead, error) {
+	where, args := f.where()
+	args = append(args, limit, offset)
 	return s.queryLeads(ctx, `SELECT `+leadCols+` FROM leads WHERE `+strings.Join(where, " AND ")+
-		` ORDER BY updated_at DESC LIMIT ?`, args...)
+		` ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`, args...)
 }
 
 // CountByStatus: jumlah leads per status (semua status selalu ada, minimal 0).

@@ -13,8 +13,8 @@ WhatsApp ──► WAHA (beberapa server, beberapa nomor) ──webhook──►
 
 | Endpoint | Token | Tools |
 | --- | --- | --- |
-| `/mcp` | `MCP_TOKEN` | 16 tools harian |
-| `/mcp/admin` | `MCP_ADMIN_TOKEN` atau token login admin | 16 tools harian + 6 tools admin |
+| `/mcp` | `MCP_TOKEN` | 17 tools harian |
+| `/mcp/admin` | `MCP_ADMIN_TOKEN` atau token login admin | 17 tools harian + 6 tools admin |
 
 Harian:
 
@@ -32,10 +32,12 @@ Harian:
 
 Admin: `create_session` (buat nomor baru + QR), `get_qr`, `restart_session`, `set_webhook` dan `stop_session` (keduanya wajib `confirm=true`).
 
+**`list_leads` ringkas.** Default berisi kolom ringkas (id, nama, nomor, label, status, wa_check, pemegang, ada_pesan, follow_up), 100 baris per halaman (maks 500) dengan `total` dan `next_offset`; `detail=true` untuk semua kolom (maks 100). Setelah tools berubah (rilis baru), klien MCP perlu menyambung ulang supaya daftar tools-nya diperbarui.
+
 **Label & pesan per leads dari CSV.** Impor CSV mengenali kolom `nama`, `nomor` (wajib), `label` (atau `kategori`: bimbel, laundry, ...), `alamat`, `sumber`, `pesan` (teks pesan auto kirim, boleh `{nama}` dst.), dan `template` (nama template tersimpan, dipakai kalau `pesan` kosong). Pesan disimpan di baris leads yang sama dan itulah yang dikirim rotator. Nomor yang sudah ada tidak ditimpa; hanya label dan pesan yang masih kosong yang diisi. Label bisa diubah di panel leads, difilter di tabel (`GET /api/leads?label=`, `"-"` = belum berlabel), dihitung per label (`GET /api/leads/labels`), dan dipakai untuk isi pesan massal. MCP: `list_leads` (`label`, `per_label`), `update_lead` (`label`, `draft`), `import_leads` (kolom yang sama), `set_lead_draft` (`label`).
 
 **Template, auto kirim (rotator), cek nomor.**
-- *Template pesan* (menu Template pesan, MCP `list_templates`/`save_template`): isian `{nama}`, `{kategori}`, `{alamat}`, `{nomor}` diisi dari data leads; isian kosong dihapus rapi.
+- *Template pesan* (menu Template pesan, MCP `list_templates`/`save_template`/`render_template`): isian `{nama}`, `{kategori}`, `{alamat}`, `{nomor}` diisi dari data leads; isian kosong dihapus rapi.
 - *Pesan auto kirim per leads*: hanya calon leads (status `belum_dichat`, belum pernah dikirimi). Diisi per leads di panel leads, massal di menu Auto kirim, atau MCP `set_lead_draft`.
 - *Rotator* (menu Auto kirim, MCP `autosend_status`, admin `set_autosend` wajib `confirm=true`): default **mati**. Saat menyala, tiap menit server mengecek; setiap nomor terpilih paling cepat satu pesan per jeda (minimal 60 menit, tidak lebih cepat dari `COLD_SEND_INTERVAL`), hanya di jam aktif WIB, giliran nomor pertama bergeser tiap putaran. Leads diambil berurutan; yang sudah dipegang nomor lain tidak diambil. Setelah terkirim: status `sudah_dichat`, dipegang nomor pengirim, dicatat di catatan. Nomor tidak terdaftar di WA ditandai dan dilewati; masalah di nomor pengirim (sesi mati, jaringan) membuat nomor itu menunggu putaran berikutnya.
 - *Cek nomor WhatsApp* (menu Auto kirim, panel leads, MCP `check_numbers`): maks 30 nomor per cek, dijeda ±0,7 detik per nomor; hasil disimpan di leads (`wa_check`: ok/invalid). Kolom **Status WA** di tabel leads (Valid / Tidak valid / Belum dicek) bisa difilter, juga lewat `GET /api/leads?wa_check=ok|invalid|none` dan MCP `list_leads` (`wa_check`).

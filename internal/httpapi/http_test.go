@@ -477,8 +477,8 @@ func TestToolCount(t *testing.T) {
 	count := func(admin bool) int {
 		return len(mcptools.NewServer(e.app, admin).ListTools())
 	}
-	if d, a := count(false), count(true); d != 16 || a != 22 {
-		t.Fatalf("jumlah tools harian=%d admin=%d, harusnya 16 dan 22", d, a)
+	if d, a := count(false), count(true); d != 17 || a != 23 {
+		t.Fatalf("jumlah tools harian=%d admin=%d, harusnya 17 dan 23", d, a)
 	}
 }
 
@@ -509,8 +509,8 @@ func TestLeadNumber(t *testing.T) {
 	var ll struct {
 		Count int
 		Leads []struct {
-			Name      string
-			WASession string `json:"wa_session"`
+			Name      string `json:"nama"`
+			WASession string `json:"pemegang"`
 		}
 		PerNumber []struct {
 			WASession string `json:"wa_session"`
@@ -1162,7 +1162,7 @@ func TestLeadsWACheckFilter(t *testing.T) {
 		t.Fatalf("tanpa filter harus 3, dapat %d", len(all))
 	}
 	_, res := e.callTool(t, "/mcp", "token-harian", "list_leads", map[string]any{"wa_check": "invalid"})
-	if text, isErr := resultText(t, res); isErr || !strings.Contains(text, `"count": 1`) || !strings.Contains(text, `"wa_check": "invalid"`) {
+	if text, isErr := resultText(t, res); isErr || !strings.Contains(text, `"count":1`) || !strings.Contains(text, `"wa_check":"invalid"`) {
 		t.Fatalf("MCP list_leads wa_check: %s", text)
 	}
 }
@@ -1241,7 +1241,7 @@ func TestLabelAndDraftFromCSV(t *testing.T) {
 		t.Fatalf("MCP update_lead label: %s", text)
 	}
 	_, r = e.callTool(t, "/mcp", "token-harian", "list_leads", map[string]any{"label": "laundry"})
-	if text, _ := resultText(t, r); !strings.Contains(text, `"count": 2`) || !strings.Contains(text, `"per_label"`) {
+	if text, _ := resultText(t, r); !strings.Contains(text, `"count":2`) || !strings.Contains(text, `"per_label"`) {
 		t.Fatalf("MCP list_leads label: %s", text)
 	}
 	// set_lead_draft hanya untuk label tertentu.
@@ -1256,5 +1256,84 @@ func TestLabelAndDraftFromCSV(t *testing.T) {
 	_, r = e.callTool(t, "/mcp", "token-harian", "import_leads", map[string]any{"csv": "nama,nomor,label,template\nKursus D,6286666666666,Kursus,Sapaan Laundry\n"})
 	if text, _ := resultText(t, r); !strings.Contains(text, `"inserted": 1`) || get("6286666666666").Draft == "" {
 		t.Fatalf("MCP import_leads: %s", text)
+	}
+}
+
+// list_leads MCP: default ringkas (hasil kecil untuk ratusan leads), halaman
+// dengan offset/next_offset, total dari database, detail=true lengkap.
+func TestListLeadsCompactPaging(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	var many []store.Lead
+	for i := 0; i < 250; i++ {
+		many = append(many, store.Lead{Phone: fmt.Sprintf("62812%08d", i), Name: fmt.Sprintf("Bimbel Contoh Nomor %d", i),
+			Category: "Bimbel", Address: "Jl. Panjang Sekali Nomor 123, Kecamatan Contoh, Kota Contoh, Provinsi Contoh"})
+	}
+	e.app.Store.ImportLeads(ctx, many)
+	type page struct {
+		Total, Count, Offset int
+		NextOffset           *int `json:"next_offset"`
+		Leads                []map[string]any
+	}
+	call := func(args map[string]any) (page, int) {
+		_, r := e.callTool(t, "/mcp", "token-harian", "list_leads", args)
+		text, isErr := resultText(t, r)
+		if isErr {
+			t.Fatalf("list_leads: %s", text)
+		}
+		var p page
+		json.Unmarshal([]byte(text), &p)
+		return p, len(text)
+	}
+	p, size := call(map[string]any{"limit": 500})
+	if p.Total != 250 || p.Count != 250 || p.NextOffset != nil {
+		t.Fatalf("semua: %+v", p)
+	}
+	if _, ok := p.Leads[0]["address"]; ok || p.Leads[0]["label"] != "Bimbel" || p.Leads[0]["nomor"] == nil {
+		t.Fatalf("baris ringkas salah: %v", p.Leads[0])
+	}
+	if size > 40000 {
+		t.Fatalf("hasil ringkas 250 leads terlalu besar: %d karakter", size)
+	}
+	p, _ = call(map[string]any{})
+	if p.Count != 100 || p.NextOffset == nil || *p.NextOffset != 100 {
+		t.Fatalf("default 100 + next_offset: %+v", p)
+	}
+	seen := map[any]bool{}
+	for off := 0; ; {
+		p, _ = call(map[string]any{"limit": 100, "offset": off})
+		for _, l := range p.Leads {
+			seen[l["id"]] = true
+		}
+		if p.NextOffset == nil {
+			break
+		}
+		off = *p.NextOffset
+	}
+	if len(seen) != 250 {
+		t.Fatalf("halaman harus mencakup semua leads tanpa dobel, dapat %d", len(seen))
+	}
+	p, _ = call(map[string]any{"detail": true, "limit": 500})
+	if p.Count != 100 || p.Leads[0]["address"] == nil {
+		t.Fatalf("detail: maks 100 dan lengkap: count=%d", p.Count)
+	}
+}
+
+func TestRenderTemplateTool(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.app.Store.ImportLeads(ctx, []store.Lead{{Phone: "6282222222222", Name: "Bimbel A", Category: "Bimbel"}})
+	l, _ := e.app.Store.GetLeadByPhone(ctx, "6282222222222")
+	e.app.Store.SaveTemplate(ctx, store.Template{Name: "Sapaan", Body: "Halo Kak {nama} ({kategori})"})
+	_, r := e.callTool(t, "/mcp", "token-harian", "render_template", map[string]any{"lead_id": l.ID, "template_name": "sapaan"})
+	if text, isErr := resultText(t, r); isErr || !strings.Contains(text, `"text": "Halo Kak Bimbel A (Bimbel)"`) || !strings.Contains(text, `"bisa_auto_kirim": true`) {
+		t.Fatalf("render_template: %s", text)
+	}
+	if got, _ := e.app.Store.GetLead(ctx, l.ID); got.Draft != "" {
+		t.Fatal("render_template tidak boleh menyimpan")
+	}
+	_, r = e.callTool(t, "/mcp", "token-harian", "render_template", map[string]any{"lead_id": l.ID, "template_name": "tidak ada"})
+	if text, isErr := resultText(t, r); !isErr || !strings.Contains(text, "tidak ditemukan") {
+		t.Fatalf("template tidak ada: %s", text)
 	}
 }
