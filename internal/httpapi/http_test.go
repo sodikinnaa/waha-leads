@@ -903,3 +903,83 @@ func hookURL(h any) string {
 	u, _ := m["url"].(string)
 	return u
 }
+
+// Kirim pesan dari dashboard: pratinjau dulu, kirim dengan kode, kode sekali
+// pakai, nomor pengirim otomatis dari pemegang leads, jeda kontak dingin.
+func TestDashboardSend(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.app.Store.ImportLeads(ctx, []store.Lead{{Phone: "6282222222222", Name: "Bimbel A"}, {Phone: "6283333333333", Name: "Kursus B"}})
+	a, _ := e.app.Store.GetLeadByPhone(ctx, "6282222222222")
+	e.app.Store.UpdateLead(ctx, a.ID, store.LeadUpdate{Account: &[2]string{"vps1", "nomor1"}})
+	call := adminLogin(t, e)
+
+	var prev struct {
+		ConfirmCode string `json:"confirm_code"`
+		Session     string
+		To          string
+		Cold        bool
+		Error       string
+	}
+	if code := call("POST", "/api/messages/prepare", map[string]string{"to": "6282222222222", "text": "Halo kak"}, &prev); code != 200 {
+		t.Fatalf("prepare: %d %s", code, prev.Error)
+	}
+	if prev.Session != "nomor1" || prev.To != "6282222222222@c.us" || !prev.Cold || prev.ConfirmCode == "" {
+		t.Fatalf("pratinjau salah: %+v", prev)
+	}
+	if len(e.waha.sent) != 0 {
+		t.Fatal("pratinjau tidak boleh mengirim")
+	}
+
+	var sent struct {
+		Sent    bool
+		Session string
+		Error   string
+	}
+	if code := call("POST", "/api/messages/confirm", map[string]string{"confirm_code": prev.ConfirmCode}, &sent); code != 200 || !sent.Sent || sent.Session != "nomor1" {
+		t.Fatalf("confirm: %d %+v", code, sent)
+	}
+	if len(e.waha.sent) != 1 || e.waha.sent[0]["text"] != "Halo kak" || e.waha.sent[0]["session"] != "nomor1" {
+		t.Fatalf("pesan ke WAHA salah: %v", e.waha.sent)
+	}
+	if code := call("POST", "/api/messages/confirm", map[string]string{"confirm_code": prev.ConfirmCode}, &sent); code != 400 {
+		t.Fatalf("kode kedua kali harus 400, dapat %d", code)
+	}
+
+	// Kontak dingin kedua dari nomor yang sama dalam jeda: ditolak saat pratinjau.
+	prev.Error = ""
+	if code := call("POST", "/api/messages/prepare", map[string]string{"to": "6283333333333", "text": "Halo", "session": "nomor1"}, &prev); code != 400 || !strings.Contains(prev.Error, "tunggu") {
+		t.Fatalf("harus kena jeda: %d %s", code, prev.Error)
+	}
+	// Pesan kosong dan leads tanpa pemegang tanpa session ditolak dengan pesan jelas.
+	prev.Error = ""
+	call("POST", "/api/messages/prepare", map[string]string{"to": "6283333333333", "text": " "}, &prev)
+	if !strings.Contains(prev.Error, "kosong") {
+		t.Fatalf("pesan kosong: %s", prev.Error)
+	}
+	prev.Error = ""
+	call("POST", "/api/messages/prepare", map[string]string{"to": "6283333333333", "text": "x"}, &prev)
+	if !strings.Contains(prev.Error, "sebutkan session") {
+		t.Fatalf("tanpa pemegang: %s", prev.Error)
+	}
+	// MCP send_message dengan lead_id: tujuan dan nomor pengirim dari leads.
+	// (Bimbel A sudah membalas, jadi tidak kena jeda kontak dingin yang baru dipakai di atas.)
+	e.waha.mu.Lock()
+	e.waha.inbox["6282222222222@c.us"] = true
+	e.waha.mu.Unlock()
+	_, res := e.callTool(t, "/mcp", "token-harian", "send_message", map[string]any{"lead_id": a.ID, "text": "Follow up kak"})
+	if text, isErr := resultText(t, res); isErr || !strings.Contains(text, `"to": "6282222222222@c.us"`) || !strings.Contains(text, `"session": "nomor1"`) {
+		t.Fatalf("send_message lead_id: %s", text)
+	}
+	_, res = e.callTool(t, "/mcp", "token-harian", "send_message", map[string]any{"lead_id": 99999, "text": "x"})
+	if text, isErr := resultText(t, res); !isErr || !strings.Contains(text, "tidak ditemukan") {
+		t.Fatalf("lead_id tidak ada: %s", text)
+	}
+
+	// Tanpa login ditolak.
+	resp, _ := http.Post(e.srv.URL+"/api/messages/prepare", "application/json", strings.NewReader(`{"to":"6282222222222","text":"x"}`))
+	if resp.StatusCode != 401 {
+		t.Fatalf("tanpa login harus 401, dapat %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+}

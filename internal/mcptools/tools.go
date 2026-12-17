@@ -215,7 +215,8 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 			"Ke kontak yang belum pernah membalas ada jeda minimal per nomor (default 1 jam)."),
 		mcp.WithString("server", mcp.Description("Nama server; boleh kosong kalau hanya satu.")),
 		mcp.WithString("session", mcp.Description("Langkah 1: nama sesi pengirim. Kosong = nomor yang memegang leads tujuan.")),
-		mcp.WithString("to", mcp.Description("Langkah 1: nomor tujuan atau chatId.")),
+		mcp.WithString("to", mcp.Description("Langkah 1: nomor tujuan atau chatId. Bisa diganti lead_id.")),
+		mcp.WithNumber("lead_id", mcp.Description("Langkah 1: ID leads tujuan (dari list_leads / list_followups), pengganti to.")),
 		mcp.WithString("text", mcp.Description("Langkah 1: isi pesan.")),
 		mcp.WithString("confirm_code", mcp.Description("Langkah 2: kode dari langkah 1, hanya setelah pemilik setuju.")),
 		mcp.WithDestructiveHintAnnotation(false),
@@ -231,8 +232,18 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 			}
 			return jsonResult(out)
 		}
-		prev, err := a.PrepareSend(ctx, req.GetString("server", ""), req.GetString("session", ""),
-			req.GetString("to", ""), req.GetString("text", ""))
+		to := req.GetString("to", "")
+		if id := req.GetInt("lead_id", 0); id > 0 && to == "" {
+			l, err := a.Store.GetLead(ctx, int64(id))
+			if errors.Is(err, store.ErrNotFound) {
+				return errResult(errors.New("leads tidak ditemukan"))
+			}
+			if err != nil {
+				return errResult(err)
+			}
+			to = l.Phone
+		}
+		prev, err := a.PrepareSend(ctx, req.GetString("server", ""), req.GetString("session", ""), to, req.GetString("text", ""))
 		if err != nil {
 			return errResult(err)
 		}
