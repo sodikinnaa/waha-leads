@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, isMock } from "@/lib/api";
+import { api, isMock, isWeb } from "@/lib/api";
+import { hasWebSession } from "@/lib/web";
 import { SessionContext } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { AccountsPage } from "@/pages/accounts";
@@ -11,7 +12,8 @@ import { ServersPage } from "@/pages/servers";
 type Page = "followups" | "leads" | "accounts" | "servers";
 
 export default function App() {
-  const [authed, setAuthed] = useState(false);
+  // Web: tetap masuk setelah refresh selama token di sessionStorage masih ada.
+  const [authed, setAuthed] = useState(() => isWeb && hasWebSession());
   const [notice, setNotice] = useState("");
   const [page, setPage] = useState<Page>("followups");
   const [followCount, setFollowCount] = useState<number | null>(null);

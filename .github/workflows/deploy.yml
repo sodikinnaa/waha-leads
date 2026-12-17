@@ -25,6 +25,14 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/frontend/package-lock.json
+      - name: Build dashboard web (React -> internal/webui/dist)
+        working-directory: desktop/frontend
+        run: npm ci --no-audit --no-fund && npm run build:web
       - run: go vet ./...
       - run: go test ./...
 
@@ -38,9 +46,18 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/frontend/package-lock.json
+      - name: Build dashboard web (React -> internal/webui/dist)
+        working-directory: desktop/frontend
+        run: npm ci --no-audit --no-fund && npm run build:web
 
-      - name: Build (linux/amd64, tanpa CGO)
+      - name: Build (linux/amd64, tanpa CGO, dashboard ikut ter-embed)
         run: |
+          test -f internal/webui/dist/index.html
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
             go build -trimpath -ldflags="-s -w" -o server ./cmd/server
           file server
@@ -100,3 +117,6 @@ jobs:
           code=$(curl -s -o /dev/null -m 20 -w '%{http_code}' https://leads.siapdigital.id/mcp)
           echo "HTTPS /mcp -> $code"
           [ "$code" = "401" ]
+          dash=$(curl -s -o /dev/null -m 20 -w '%{http_code}' https://leads.siapdigital.id/dashboard/)
+          echo "HTTPS /dashboard/ -> $dash"
+          [ "$dash" = "200" ]

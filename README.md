@@ -105,6 +105,17 @@ go test -tags e2e -v ./e2e
 
 Tes memakai WAHA palsu dan menguji: token harian tidak bisa membuka admin, login admin, alur kirim dua langkah, jeda kontak dingin, find_unreplied, impor CSV, webhook, follow up, API admin, tambah/ubah/hapus server dengan tes koneksi, dan enkripsi API key di database.
 
+## Dashboard web
+
+Dashboard admin yang sama dengan aplikasi desktop juga tersedia di browser: `https://<DOMAIN>/dashboard/`, login dengan username dan password admin.
+
+Tampilannya diambil dari `desktop/frontend` dan ditanam ke binary backend (`internal/webui`). CI menjalankan `npm run build:web` sebelum `go build`, jadi server tetap cukup satu binary. Untuk build manual:
+
+```bash
+cd desktop/frontend && npm ci && npm run build:web   # hasil ke internal/webui/dist
+go build ./cmd/server
+```
+
 ## Aplikasi desktop
 
 Ada di folder `desktop/`, lihat [desktop/README.md](desktop/README.md).

@@ -32,7 +32,8 @@ code{background:#f3f4f6;padding:1px 6px;border-radius:4px}small{color:#6b7280}
 </style></head><body>
 <h1>waha-leads</h1>
 <p class="ok">● Backend berjalan</p>
-<p>Ini server API, bukan website. Pakai dari:</p>
+<p><a href="/dashboard/">Buka dashboard admin →</a></p>
+<p>Bisa juga dipakai dari:</p>
 <ul>
 <li>Aplikasi desktop admin: alamat server <code>{{.Origin}}</code></li>
 <li>Connector Claude (MCP): <code>{{.Origin}}/mcp</code> dengan Bearer token</li>

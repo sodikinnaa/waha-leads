@@ -19,6 +19,7 @@ import (
 	"github.com/sodikinnaa/waha-leads/internal/mcptools"
 	"github.com/sodikinnaa/waha-leads/internal/store"
 	"github.com/sodikinnaa/waha-leads/internal/waha"
+	"github.com/sodikinnaa/waha-leads/internal/webui"
 )
 
 func Handler(a *app.App) http.Handler {
@@ -37,6 +38,8 @@ func Handler(a *app.App) http.Handler {
 
 	// Halaman status; hanya tepat "/", path lain tetap 404.
 	mux.HandleFunc("GET /{$}", home)
+	// Dashboard admin (SPA). "/dashboard" dialihkan mux ke "/dashboard/".
+	mux.Handle("GET "+webui.Prefix, webui.Handler())
 
 	// Token harian TIDAK bisa membuka /mcp/admin.
 	mux.Handle("/mcp", requireBearer(func(r *http.Request, tok string) bool {
