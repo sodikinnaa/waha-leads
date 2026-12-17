@@ -113,10 +113,10 @@ func (a *App) snapshot() map[string]*waha.Client {
 
 // WebhookURL yang dipasang ke sesi WAHA milik server tertentu.
 func (a *App) WebhookURL(server string) string {
-	if a.Cfg.PublicURL == "" {
+	if a.Cfg.WebhookBaseURL == "" {
 		return ""
 	}
-	return a.Cfg.PublicURL + "/webhook/waha/" + url.PathEscape(server) + "?secret=" + url.QueryEscape(a.Cfg.WebhookSecret)
+	return a.Cfg.WebhookBaseURL + "/webhook/waha/" + url.PathEscape(server) + "?secret=" + url.QueryEscape(a.Cfg.WebhookSecret)
 }
 
 // ---- Akun ----

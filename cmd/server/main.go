@@ -2,15 +2,20 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/sodikinnaa/waha-leads/internal/app"
 	"github.com/sodikinnaa/waha-leads/internal/config"
@@ -21,7 +26,12 @@ import (
 
 func main() {
 	cfgPath := flag.String("config", "config.yaml", "path file config")
+	hashPw := flag.Bool("hash-password", false, "baca password dari stdin, cetak hash bcrypt untuk ADMIN_PASSWORD_HASH, lalu keluar")
 	flag.Parse()
+
+	if *hashPw {
+		os.Exit(hashPassword())
+	}
 
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
@@ -44,7 +54,7 @@ func main() {
 	if len(a.ServerNames()) == 0 {
 		log.Print("Belum ada server WAHA. Tambahkan dari aplikasi desktop, menu Server WAHA.")
 	}
-	if cfg.PublicURL == "" {
+	if cfg.WebhookBaseURL == "" {
 		log.Print("PERINGATAN: PUBLIC_URL kosong; sesi baru tidak dipasangi webhook")
 	}
 
@@ -66,4 +76,24 @@ func main() {
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdown)
+}
+
+func hashPassword() int {
+	pw, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && pw == "" {
+		fmt.Fprintln(os.Stderr, "gagal membaca password:", err)
+		return 1
+	}
+	pw = strings.TrimRight(pw, "\r\n")
+	if len(pw) < 10 {
+		fmt.Fprintln(os.Stderr, "password minimal 10 karakter")
+		return 1
+	}
+	h, err := bcrypt.GenerateFromPassword([]byte(pw), 12)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	fmt.Println(string(h))
+	return 0
 }

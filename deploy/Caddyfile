@@ -1,0 +1,18 @@
+{$DOMAIN} {
+	encode zstd gzip
+
+	# Webhook hanya dari WAHA lewat jaringan internal, bukan dari internet.
+	@webhook path /webhook/*
+	respond @webhook 404
+
+	reverse_proxy app:8080 {
+		# MCP memakai streaming; jangan ditahan di buffer.
+		flush_interval -1
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+}

@@ -41,7 +41,7 @@ func (a *App) ListServers(ctx context.Context) ([]ServerInfo, error) {
 			hint = "…"
 		}
 		out = append(out, ServerInfo{Name: r.Name, URL: r.URL, APIKeyHint: hint, HasAPIKey: key != "",
-			CreatedAt: r.CreatedAt, Webhook: a.Cfg.PublicURL != ""})
+			CreatedAt: r.CreatedAt, Webhook: a.Cfg.WebhookBaseURL != ""})
 	}
 	return out, nil
 }

@@ -33,29 +33,39 @@ Admin: `create_session` (buat nomor baru + QR), `get_qr`, `restart_session`, `st
 
 Status leads: `belum_dichat`, `sudah_dichat`, `membalas`, `minat`, `tidak_minat`, `deal`. Webhook otomatis menaikkan status jadi `sudah_dichat` saat kamu mengirim, dan `membalas` saat leads membalas. Nomor asing yang mengirim pesan otomatis jadi leads baru dengan sumber `whatsapp_masuk`.
 
-## Menjalankan
+## Menjalankan di server (production)
+
+Di VPS Ubuntu, arahkan dulu domain (A record) ke IP VPS, lalu:
+
+```bash
+git clone https://github.com/sodikinnaa/waha-leads.git
+cd waha-leads
+DOMAIN=leads.siapdigital.id bash deploy/install.sh
+```
+
+Skrip itu memasang Docker kalau belum ada, membuat `.env` berisi rahasia acak, menanyakan password admin, membuka port 80 dan 443 di ufw, lalu menjalankan WAHA, backend, dan Caddy. Caddy mengambil sertifikat HTTPS sendiri dari Let's Encrypt. Server WAHA di compose ini otomatis terdaftar dengan nama `vps-yt` (ganti dengan `SERVER_NAME=nama-lain`).
+
+Skrip ini aman dijalankan ulang: `.env`, `config.yaml`, dan data yang sudah ada tidak ditimpa. Untuk memperbarui kode nanti, jalankan ulang perintah yang sama.
+
+Setelah selesai:
+
+- **Aplikasi desktop**: alamat server `https://<DOMAIN>`, username `admin`, password yang tadi dibuat.
+- **Connector Claude**: `https://<DOMAIN>/mcp` dengan header `Authorization: Bearer <MCP_TOKEN>`. Token ada di `.env`.
+- **Nomor WhatsApp**: tambahkan dari aplikasi desktop, menu Nomor WhatsApp, lalu scan QR.
+
+Webhook tidak lewat internet: WAHA mengirimnya ke `http://app:8080` di jaringan Docker, dan Caddy menolak `/webhook/*` dari luar.
+
+### Menjalankan untuk mencoba-coba (tanpa domain)
 
 ```bash
 cp config.example.yaml config.yaml
 cp .env.example .env
-go run ./cmd/hashpw          # isi hasilnya ke ADMIN_PASSWORD_HASH
-openssl rand -hex 32         # untuk MCP_TOKEN, MCP_ADMIN_TOKEN, WEBHOOK_SECRET, ENCRYPTION_KEY, WAHA_KEY_VPS1
+go run ./cmd/server -hash-password    # isi hasilnya ke ADMIN_PASSWORD_HASH
+openssl rand -hex 32                  # untuk tiap token di .env
 docker compose up -d --build
 ```
 
-Lalu pasang HTTPS di depan port 8080 dan isi `PUBLIC_URL`.
-
-Setelah itu buka aplikasi desktop, login, dan tambahkan server WAHA di menu **Server WAHA** (untuk docker-compose ini alamatnya `http://waha:3000`, API key-nya isi `WAHA_KEY_VPS1`). Koneksinya dites dulu sebelum disimpan. Server bisa lebih dari satu dan bisa ditambah kapan saja tanpa restart. API key disimpan terenkripsi (AES-256-GCM dengan `ENCRYPTION_KEY`) dan tidak pernah dikirim balik ke aplikasi, hanya 4 karakter terakhirnya.
-
-Sambungkan Claude ke `https://<PUBLIC_URL>/mcp` sebagai connector dengan header `Authorization: Bearer <MCP_TOKEN>`.
-
-Untuk nomor yang sudah ada di WAHA sebelum sistem ini, pasang webhook manual ke:
-
-```
-<PUBLIC_URL>/webhook/waha/<nama-server>?secret=<WEBHOOK_SECRET>
-```
-
-dengan event `message.any`.
+Tanpa `PUBLIC_URL`, sesi baru tidak dipasangi webhook, jadi chat masuk tidak tercatat.
 
 ## API admin (untuk aplikasi desktop)
 

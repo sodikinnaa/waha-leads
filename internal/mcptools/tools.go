@@ -374,7 +374,7 @@ func registerAdmin(s *server.MCPServer, a *app.App) {
 		}
 		intro := fmt.Sprintf("Sesi %s/%s dibuat. ", srv, name)
 		if wh == "" {
-			intro += "PERINGATAN: PUBLIC_URL kosong, jadi webhook tidak dipasang dan chat masuk tidak tercatat. "
+			intro += "PERINGATAN: PUBLIC_URL/WEBHOOK_BASE_URL kosong, jadi webhook tidak dipasang dan chat masuk tidak tercatat. "
 		}
 		select {
 		case <-time.After(3 * time.Second):

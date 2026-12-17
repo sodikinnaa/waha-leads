@@ -37,8 +37,12 @@ type Config struct {
 	AdminSessionTTL Duration `yaml:"admin_session_ttl"`
 
 	// Dari environment.
-	ListenAddr        string
-	PublicURL         string
+	ListenAddr string
+	PublicURL  string
+	// WebhookBaseURL: alamat backend dilihat dari WAHA. Default sama dengan
+	// PUBLIC_URL; di docker-compose diisi http://app:8080 supaya webhook
+	// tidak keluar-masuk internet.
+	WebhookBaseURL    string
 	DBPath            string
 	MCPToken          string
 	MCPAdminToken     string
@@ -82,6 +86,7 @@ func Load(path string) (*Config, error) {
 
 	cfg.ListenAddr = envOr("LISTEN_ADDR", ":8080")
 	cfg.PublicURL = strings.TrimRight(os.Getenv("PUBLIC_URL"), "/")
+	cfg.WebhookBaseURL = strings.TrimRight(envOr("WEBHOOK_BASE_URL", cfg.PublicURL), "/")
 	cfg.DBPath = envOr("DB_PATH", "data/waha-leads.db")
 	cfg.MCPToken = os.Getenv("MCP_TOKEN")
 	cfg.MCPAdminToken = os.Getenv("MCP_ADMIN_TOKEN")

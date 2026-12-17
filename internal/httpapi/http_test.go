@@ -395,6 +395,7 @@ func TestToolCount(t *testing.T) {
 func TestAdminAPI(t *testing.T) {
 	e := setup(t)
 	e.app.Cfg.PublicURL = "https://leads.example.com"
+	e.app.Cfg.WebhookBaseURL = "https://leads.example.com"
 
 	login, _ := json.Marshal(map[string]string{"username": "admin", "password": "rahasia-admin-123"})
 	resp, err := http.Post(e.srv.URL+"/api/admin/login", "application/json", bytes.NewReader(login))

@@ -1,0 +1,51 @@
+# Production: WAHA + backend + Caddy (HTTPS otomatis dari Let's Encrypt).
+# Dipasang oleh deploy/install.sh. Jalankan manual:
+#   docker compose -f docker-compose.prod.yml up -d --build
+# Variabel ${...} dibaca dari file .env di folder ini.
+
+services:
+  waha:
+    image: devlikeapro/waha:latest
+    restart: unless-stopped
+    environment:
+      WAHA_API_KEY: ${WAHA_API_KEY:?isi WAHA_API_KEY di .env}
+    volumes:
+      - waha-sessions:/app/.sessions
+    # Tidak dibuka ke internet; hanya backend yang mengakses lewat http://waha:3000.
+
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      LISTEN_ADDR: ":8080"
+      DB_PATH: /app/data/waha-leads.db
+      # WAHA mengirim webhook lewat jaringan internal, tidak lewat internet.
+      WEBHOOK_BASE_URL: http://app:8080
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - app-data:/app/data
+    depends_on:
+      - waha
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?isi DOMAIN di .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+
+volumes:
+  waha-sessions:
+  app-data:
+  caddy-data:
+  caddy-config:
