@@ -1289,7 +1289,7 @@ func TestListLeadsCompactPaging(t *testing.T) {
 	if p.Total != 250 || p.Count != 250 || p.NextOffset != nil {
 		t.Fatalf("semua: %+v", p)
 	}
-	if _, ok := p.Leads[0]["address"]; ok || p.Leads[0]["label"] != "Bimbel" || p.Leads[0]["nomor"] == nil {
+	if _, ok := p.Leads[0]["address"]; ok || p.Leads[0]["label"] != "Bimbel" || p.Leads[0]["nomor"] == nil || p.Leads[0]["wa_check"] != "belum" {
 		t.Fatalf("baris ringkas salah: %v", p.Leads[0])
 	}
 	if size > 40000 {
