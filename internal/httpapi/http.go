@@ -2,10 +2,12 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -165,6 +167,16 @@ func Handler(a *app.App) http.Handler {
 		if err != nil {
 			writeErr(w, err)
 			return
+		}
+		// Tarik riwayat dari WAHA dulu supaya chat keluar ikut tampil.
+		// Gagal (WAHA mati/lambat) tidak menghalangi panel terbuka.
+		sctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		if err := a.SyncLeadChat(sctx, l); err != nil {
+			slog.Warn("sinkron riwayat chat gagal", "lead", id, "error", err)
+		}
+		cancel()
+		if nl, err := a.Store.GetLead(r.Context(), id); err == nil {
+			l = nl
 		}
 		msgs, err := a.Store.LeadMessages(r.Context(), id, 100)
 		if err != nil {

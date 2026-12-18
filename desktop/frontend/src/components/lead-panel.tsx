@@ -267,7 +267,7 @@ export function LeadPanel({
           <div className="px-4 py-3">
             <div className="mb-2 text-sm font-medium text-ink-2">Riwayat chat</div>
             {!detail.messages?.length ? (
-              <p className="text-ink-3">Belum ada chat yang tercatat. Chat masuk tercatat otomatis lewat webhook WAHA.</p>
+              <p className="text-ink-3">Belum ada chat yang tercatat untuk leads ini.</p>
             ) : (
               <ol className="selectable space-y-2">
                 {detail.messages.map((m, i) => (

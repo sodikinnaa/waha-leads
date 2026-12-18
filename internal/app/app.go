@@ -401,6 +401,7 @@ func (a *App) ConfirmSend(ctx context.Context, code string) (*waha.Message, *pen
 	if err != nil {
 		return nil, nil, err
 	}
+	a.recordSent(ctx, p, msg)
 	if !p.Auto {
 		// Kiriman auto dicatat di autoSendOne, lengkap dengan alasan gagalnya.
 		a.logSend(ctx, store.Event{Source: store.SourceManual, OK: true,
@@ -411,6 +412,62 @@ func (a *App) ConfirmSend(ctx context.Context, code string) (*waha.Message, *pen
 		return msg, &p, fmt.Errorf("terkirim, tapi gagal dicatat: %w", err)
 	}
 	return msg, &p, nil
+}
+
+// recordSent menyimpan pesan keluar ke riwayat chat sendiri, jadi tidak
+// bergantung pada webhook WAHA (yang bisa hanya mengirim pesan masuk).
+// Kalau webhook juga datang, ID yang sama tidak dobel.
+func (a *App) recordSent(ctx context.Context, p pendingSend, msg *waha.Message) {
+	id, ts := "", a.now().Unix()
+	if msg != nil {
+		id = msg.ID
+		if msg.Timestamp > 0 {
+			ts = msg.Timestamp
+		}
+	}
+	if id == "" {
+		code, _ := randomCode()
+		id = "lokal-" + code
+	}
+	_, err := a.Store.RecordMessage(ctx, id, phone.FromChatID(p.ChatID), store.Message{
+		Server: p.Server, Session: p.Session, ChatID: p.ChatID, FromMe: true, Body: p.Text, TS: ts,
+	})
+	if err != nil {
+		slog.Warn("gagal mencatat pesan keluar", "error", err)
+	}
+}
+
+// SyncLeadChat menarik riwayat chat leads dari WAHA dan menyimpan yang belum
+// tercatat (pesan lama sebelum pencatatan keluar ada, atau webhook yang
+// terlewat). Hanya jalan bila leads sudah dipegang satu nomor.
+func (a *App) SyncLeadChat(ctx context.Context, l *store.Lead) error {
+	if l == nil || l.WAServer == "" || l.WASession == "" {
+		return nil
+	}
+	_, c, err := a.Client(l.WAServer)
+	if err != nil {
+		return err
+	}
+	chatID, err := phone.ChatID(l.Phone)
+	if err != nil {
+		return err
+	}
+	msgs, err := c.Messages(ctx, l.WASession, chatID, 50)
+	if err != nil {
+		return err
+	}
+	for i := len(msgs) - 1; i >= 0; i-- { // WAHA: terbaru dulu; catat dari yang lama
+		m := msgs[i]
+		if m.ID == "" || m.Timestamp == 0 {
+			continue
+		}
+		if _, err := a.Store.RecordMessage(ctx, m.ID, l.Phone, store.Message{
+			Server: l.WAServer, Session: l.WASession, ChatID: chatID, FromMe: m.FromMe, Body: m.Body, TS: m.Timestamp,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // leadIDByChat mencari leads dari chatId. 0 kalau nomornya bukan leads.
