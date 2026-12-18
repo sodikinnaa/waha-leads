@@ -266,6 +266,11 @@ export function LeadPanel({
 
           <div className="px-4 py-3">
             <div className="mb-2 text-sm font-medium text-ink-2">Riwayat chat</div>
+            {detail.sync_error && (
+              <p className="mb-2 rounded-md border border-line bg-paper px-2.5 py-1.5 text-xs text-ink-3">
+                Riwayat dari WhatsApp belum bisa ditarik: {detail.sync_error}
+              </p>
+            )}
             {!detail.messages?.length ? (
               <p className="text-ink-3">Belum ada chat yang tercatat untuk leads ini.</p>
             ) : (

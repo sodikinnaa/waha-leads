@@ -213,6 +213,8 @@ export interface Message {
 export interface LeadDetail {
   lead: Lead;
   messages: Message[];
+  /** Alasan riwayat dari WAHA gagal ditarik; kosong = berhasil. */
+  sync_error?: string;
 }
 
 export interface LeadPatch {

@@ -30,8 +30,9 @@ type fakeWAHA struct {
 	sent    []map[string]any
 	created []map[string]any
 	actions []string
-	inbox   map[string]bool           // chatId yang pernah membalas
-	configs map[string]map[string]any // config sesi (GET/PUT /api/sessions/{name})
+	inbox   map[string]bool             // chatId yang pernah membalas
+	history map[string][]map[string]any // riwayat chat tambahan (terbaru dulu)
+	configs map[string]map[string]any   // config sesi (GET/PUT /api/sessions/{name})
 	puts    int
 }
 
@@ -76,6 +77,7 @@ func (f *fakeWAHA) handler(t *testing.T) http.Handler {
 		replied := f.inbox[r.PathValue("chat")]
 		f.mu.Unlock()
 		msgs := []map[string]any{}
+		msgs = append(msgs, f.history[r.PathValue("chat")]...)
 		if replied {
 			msgs = append(msgs, map[string]any{"id": "m1", "timestamp": time.Now().Unix(), "from": r.PathValue("chat"), "fromMe": false, "body": "halo"})
 		}
@@ -1781,5 +1783,30 @@ func TestAutoSendPengaturanPerNomor(t *testing.T) {
 	}
 	if p := st.Number[0].Plan; p.StartHour != 6 || p.EndHour != 20 {
 		t.Fatalf("jam mulai sendiri, selesai ikut umum: %+v", p)
+	}
+}
+
+func TestPanelLeadsMenyinkronChatKeluar(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.app.Store.ImportLeads(ctx, []store.Lead{{Phone: "6282222222222", Name: "Bimbel A"}})
+	a, _ := e.app.Store.GetLeadByPhone(ctx, "6282222222222")
+	e.app.Store.UpdateLead(ctx, a.ID, store.LeadUpdate{Account: &[2]string{"vps1", "nomor1"}})
+	now := time.Now().Unix()
+	e.waha.history = map[string][]map[string]any{"6282222222222@c.us": {
+		{"id": "true_6282222222222@c.us_B", "timestamp": now - 60, "from": "x@c.us", "to": "6282222222222@c.us", "fromMe": true, "body": "pesan kedua kita"},
+		{"id": "true_6282222222222@c.us_A", "timestamp": now - 120, "from": "x@c.us", "to": "6282222222222@c.us", "fromMe": true, "body": "pesan pertama kita"},
+	}}
+	call := adminLogin(t, e)
+	for i := 0; i < 2; i++ { // dua kali: tidak boleh dobel
+		var det struct {
+			Messages []store.Message `json:"messages"`
+		}
+		if code := call("GET", "/api/leads/"+strconv.FormatInt(a.ID, 10), nil, &det); code != 200 {
+			t.Fatalf("detail: %d", code)
+		}
+		if len(det.Messages) != 2 || !det.Messages[0].FromMe || det.Messages[0].Body != "pesan pertama kita" || det.Messages[1].Body != "pesan kedua kita" {
+			t.Fatalf("putaran %d: riwayat salah: %+v", i, det.Messages)
+		}
 	}
 }
