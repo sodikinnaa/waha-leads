@@ -170,8 +170,8 @@ function ChatListItem({
         </span>
         {(chat.lead_id || showNumber) && (
           <span className="mt-1 flex items-center gap-2 text-xs text-ink-3">
-            {chat.lead_status && <StatusDot status={chat.lead_status} />}
-            {chat.lead_label && <span className="truncate">{chat.lead_label}</span>}
+            {chat.lead_status && <StatusDot status={chat.lead_status} className="shrink-0 whitespace-nowrap" />}
+            {chat.lead_label && <span className="min-w-0 truncate">{chat.lead_label}</span>}
             {showNumber && (
               <span className="ml-auto shrink-0 truncate rounded-[4px] bg-paper px-1.5" title="Nomor WA kita">
                 {accountLabel(accounts, chat.server, chat.session).split(" · ")[0]}
@@ -297,6 +297,7 @@ export function ChatPage({ onGoAccounts }: { onGoAccounts: () => void }) {
   const [chats, setChats] = useState<InboxChat[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [listError, setListError] = useState("");
+  const [showWarn, setShowWarn] = useState(false);
   const [loadingList, setLoadingList] = useState(false);
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<Tab>("all");
@@ -568,10 +569,30 @@ export function ChatPage({ onGoAccounts }: { onGoAccounts: () => void }) {
           </div>
         </div>
 
-        {(warnings.length > 0 || listError) && (
-          <div className="shrink-0 border-b border-line bg-warn-soft px-3 py-1.5 text-sm text-warn">
-            {listError || warnings.join(" · ")}
-          </div>
+        {listError ? (
+          <div className="shrink-0 border-b border-line bg-danger-soft px-3 py-1.5 text-sm text-danger">{listError}</div>
+        ) : (
+          warnings.length > 0 && (
+            <div className="shrink-0 border-b border-line bg-warn-soft px-3 py-1.5 text-sm text-warn">
+              <button
+                onClick={() => setShowWarn((v) => !v)}
+                aria-expanded={showWarn}
+                className="flex w-full items-center gap-2 text-left"
+              >
+                <span className="min-w-0 flex-1 truncate">
+                  {warnings.length} nomor tidak bisa dibaca: {warnings.map((w) => w.split(":")[0]).join(", ")}
+                </span>
+                <span className="shrink-0 underline">{showWarn ? "Tutup" : "Detail"}</span>
+              </button>
+              {showWarn && (
+                <ul className="mt-1.5 max-h-40 list-disc space-y-1 overflow-y-auto pl-4">
+                  {warnings.map((w) => (
+                    <li key={w}>{w}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )
         )}
 
         <div className="min-h-0 flex-1 overflow-y-auto">
