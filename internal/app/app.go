@@ -43,6 +43,9 @@ type App struct {
 
 	mu      sync.Mutex
 	pending map[string]pendingSend
+
+	// Halaman Chat: cache daftar nomor dan nomor di balik @lid.
+	inbox inboxCache
 }
 
 // New membuat App dan memuat server dari database. Server di config.yaml

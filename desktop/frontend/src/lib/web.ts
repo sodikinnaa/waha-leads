@@ -144,4 +144,8 @@ export const webApi: Api = {
   CheckNumbers: (input) => request("POST", "/api/numbers/check", input),
   PrepareMessage: (to, text, server, session) => request("POST", "/api/messages/prepare", { to, text, server, session }),
   ConfirmMessage: (code) => request("POST", "/api/messages/confirm", { confirm_code: code }),
+  InboxAccounts: () => request("GET", "/api/inbox/accounts"),
+  InboxChats: (server, session) => request("GET", `/api/inbox/chats?server=${enc(server)}&session=${enc(session)}`),
+  InboxMessages: (server, session, chat) =>
+    request("GET", `/api/inbox/messages?server=${enc(server)}&session=${enc(session)}&chat=${enc(chat)}&limit=100`),
 };

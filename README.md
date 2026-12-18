@@ -102,6 +102,7 @@ Tanpa `PUBLIC_URL`, sesi baru tidak dipasangi webhook, jadi chat masuk tidak ter
 - `GET /api/followups?until=YYYY-MM-DD`
 - `POST /api/sessions` `{"server","session"}`, `GET /api/sessions/{server}/{session}/qr`
 - `POST /api/sessions/{server}/{session}/{start|restart|stop|logout}`
+- `GET /api/inbox/accounts`, `GET /api/inbox/chats?server=&session=&limit=`, `GET /api/inbox/messages?server=&session=&chat=&limit=` (halaman Chat; nomor tanpa webhook sistem ini → 403)
 
 Semua kecuali login memakai header `Authorization: Bearer <token>`.
 
@@ -150,6 +151,18 @@ Tampilannya diambil dari `desktop/frontend` dan ditanam ke binary backend (`inte
 cd desktop/frontend && npm ci && npm run build:web   # hasil ke internal/webui/dist
 go build ./cmd/server
 ```
+
+## Halaman Chat
+
+Menu **Chat** di dashboard menampilkan percakapan WhatsApp ala WhatsApp Web: daftar chat di kiri, isi percakapan di tengah, panel leads (status, label, catatan, follow up) di kanan.
+
+- **Nomor yang tampil:** hanya nomor yang webhook sistem ini terpasang (status `on` di halaman Nomor WhatsApp). Sesi lain di server WAHA yang sama, misalnya milik bisnis lain, tidak tampil dan dijawab 403 kalau diminta langsung lewat API. Daftar nomor disimpan 30 detik dan langsung diperbarui saat webhook dipasang atau dilepas.
+- **Filter:** semua nomor atau per nomor; tab Semua, Belum dibalas (pesan terakhir dari kontak), Leads, Bukan leads; cari nama, label, atau nomor (boleh `08…`).
+- **Isi chat** dibaca langsung dari WAHA (100 pesan terakhir) dan hanya membaca: status leads tidak berubah karena membuka chat. Grup, saluran, dan status tidak ditampilkan. Kontak `@lid` dicocokkan ke leads lewat nomor yang ditanyakan ke WAHA.
+- **Kirim:** Enter mengirim, Shift+Enter baris baru. Memakai alur kirim yang sama dengan panel leads (`/api/messages/prepare` + `confirm`): kontak yang sudah pernah membalas langsung terkirim; kontak baru minta konfirmasi dulu karena memicu jeda nomor (`COLD_SEND_INTERVAL`).
+- **Pembaruan:** daftar chat tiap 30 detik, chat yang dibuka tiap 10 detik, berhenti saat tab tidak terlihat.
+
+Pembagian komponen tata letaknya mengikuti [yuvraj24/WhatsApp-Clone](https://github.com/yuvraj24/WhatsApp-Clone) (MIT, © 2020 Yuvraj Pandey), ditulis ulang dari nol dengan React 19 + Tailwind; kode repo itu tidak disalin, begitu juga gambar dan merek WhatsApp.
 
 ## Aplikasi desktop
 

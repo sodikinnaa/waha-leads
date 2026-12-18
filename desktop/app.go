@@ -458,6 +458,24 @@ type McpInfo struct {
 	Endpoints []McpEndpoint `json:"endpoints"`
 }
 
+// ---- Halaman Chat ----
+
+func (a *App) InboxAccounts() ([]Account, error) {
+	var out []Account
+	return out, a.call(http.MethodGet, "/api/inbox/accounts", nil, &out)
+}
+
+func (a *App) InboxChats(server, session string) (any, error) {
+	var out any
+	return out, a.call(http.MethodGet, "/api/inbox/chats?server="+url.QueryEscape(server)+"&session="+url.QueryEscape(session), nil, &out)
+}
+
+func (a *App) InboxMessages(server, session, chat string) (any, error) {
+	var out any
+	return out, a.call(http.MethodGet, "/api/inbox/messages?server="+url.QueryEscape(server)+"&session="+url.QueryEscape(session)+
+		"&chat="+url.QueryEscape(chat)+"&limit=100", nil, &out)
+}
+
 func (a *App) McpInfo() (*McpInfo, error) {
 	var out McpInfo
 	return &out, a.call(http.MethodGet, "/api/mcp", nil, &out)

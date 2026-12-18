@@ -16,11 +16,14 @@ export function LeadPanel({
   accounts,
   onChanged,
   onClose,
+  inChat = false,
 }: {
   id: number;
   accounts: Account[];
   onChanged: (l: Lead) => void;
   onClose: () => void;
+  /** Di halaman Chat: kirim pesan dan riwayat chat sudah ada di tengah. */
+  inChat?: boolean;
 }) {
   const guard = useGuard();
   const [detail, setDetail] = useState<LeadDetail | null>(null);
@@ -262,38 +265,42 @@ export function LeadPanel({
 
           <DraftBox lead={l} onSaved={applyLead} />
 
-          <SendBox lead={l} accounts={accounts} onSent={() => setReload((n) => n + 1)} />
+          {!inChat && (
+            <>
+              <SendBox lead={l} accounts={accounts} onSent={() => setReload((n) => n + 1)} />
 
-          <div className="px-4 py-3">
-            <div className="mb-2 text-sm font-medium text-ink-2">Riwayat chat</div>
-            {detail.sync_error && (
-              <p className="mb-2 rounded-md border border-line bg-paper px-2.5 py-1.5 text-xs text-ink-3">
-                Riwayat dari WhatsApp belum bisa ditarik: {detail.sync_error}
-              </p>
-            )}
-            {!detail.messages?.length ? (
-              <p className="text-ink-3">Belum ada chat yang tercatat untuk leads ini.</p>
-            ) : (
-              <ol className="selectable space-y-2">
-                {detail.messages.map((m, i) => (
-                  <li key={i} className={m.from_me ? "pl-8" : "pr-8"}>
-                    <div
-                      className={
-                        m.from_me
-                          ? "rounded-md bg-accent-soft px-2.5 py-1.5"
-                          : "rounded-md border border-line bg-paper px-2.5 py-1.5"
-                      }
-                    >
-                      <p className="whitespace-pre-wrap">{m.body || <span className="text-ink-3">[media]</span>}</p>
-                    </div>
-                    <div className={"mt-0.5 text-xs text-ink-3 " + (m.from_me ? "text-right" : "")}>
-                      {m.from_me ? `Saya · ${m.session}` : "Kontak"} · {formatDateTime(m.ts)}
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </div>
+              <div className="px-4 py-3">
+                <div className="mb-2 text-sm font-medium text-ink-2">Riwayat chat</div>
+                {detail.sync_error && (
+                  <p className="mb-2 rounded-md border border-line bg-paper px-2.5 py-1.5 text-xs text-ink-3">
+                    Riwayat dari WhatsApp belum bisa ditarik: {detail.sync_error}
+                  </p>
+                )}
+                {!detail.messages?.length ? (
+                  <p className="text-ink-3">Belum ada chat yang tercatat untuk leads ini.</p>
+                ) : (
+                  <ol className="selectable space-y-2">
+                    {detail.messages.map((m, i) => (
+                      <li key={i} className={m.from_me ? "pl-8" : "pr-8"}>
+                        <div
+                          className={
+                            m.from_me
+                              ? "rounded-md bg-accent-soft px-2.5 py-1.5"
+                              : "rounded-md border border-line bg-paper px-2.5 py-1.5"
+                          }
+                        >
+                          <p className="whitespace-pre-wrap">{m.body || <span className="text-ink-3">[media]</span>}</p>
+                        </div>
+                        <div className={"mt-0.5 text-xs text-ink-3 " + (m.from_me ? "text-right" : "")}>
+                          {m.from_me ? `Saya · ${m.session}` : "Kontak"} · {formatDateTime(m.ts)}
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            </>
+          )}
         </div>
       )}
     </aside>

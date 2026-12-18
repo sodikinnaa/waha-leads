@@ -117,6 +117,7 @@ func Handler(a *app.App) http.Handler {
 	}
 	registerAutoSend(mux, a, adminOnly)
 	registerStats(mux, a, adminOnly)
+	registerInbox(mux, a, adminOnly)
 	mux.Handle("POST /api/admin/logout", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		_ = a.Store.DeleteAdminSession(r.Context(), bearer(r))
 		w.WriteHeader(http.StatusNoContent)

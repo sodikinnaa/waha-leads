@@ -118,6 +118,7 @@ func sessionConfig(ctx context.Context, c *waha.Client, s waha.Session) (map[str
 // SetWebhook memasang (on=true) atau melepas webhook sistem ini di satu sesi.
 // Webhook lain di sesi itu dibiarkan. WAHA me-restart sesi yang sedang jalan.
 func (a *App) SetWebhook(ctx context.Context, server, session string, on bool) (string, error) {
+	defer a.resetInbox() // daftar nomor di halaman Chat ikut berubah
 	if a.webhookPrefix() == "" {
 		return "", errors.New("PUBLIC_URL belum diisi di server, jadi alamat webhook tidak diketahui")
 	}

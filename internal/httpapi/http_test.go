@@ -1810,3 +1810,95 @@ func TestPanelLeadsMenyinkronChatKeluar(t *testing.T) {
 		}
 	}
 }
+
+// Halaman Chat: hanya nomor yang webhook sistem ini terpasang. Grup tidak
+// ditampilkan, kontak yang ada di leads ditandai, isi chat urut lama ke baru.
+func TestInbox(t *testing.T) {
+	e := setup(t)
+	e.app.Cfg.PublicURL = "https://leads.example.com"
+	e.app.Cfg.WebhookBaseURL = "https://leads.example.com"
+	ctx := context.Background()
+	call := adminLogin(t, e)
+
+	var accs []app.Account
+	call("GET", "/api/inbox/accounts", nil, &accs)
+	if len(accs) != 0 {
+		t.Fatalf("webhook belum dipasang, inbox harus kosong: %+v", accs)
+	}
+	if code := call("GET", "/api/inbox/chats?server=vps1&session=nomor1", nil, nil); code != 403 {
+		t.Fatalf("nomor tanpa webhook harus 403, dapat %d", code)
+	}
+	if code := call("GET", "/api/inbox/messages?server=vps1&session=nomor1&chat=6282222222222", nil, nil); code != 403 {
+		t.Fatalf("isi chat nomor tanpa webhook harus 403, dapat %d", code)
+	}
+
+	if code := call("POST", "/api/sessions/vps1/nomor1/webhook", map[string]bool{"on": true}, nil); code != 200 {
+		t.Fatalf("pasang webhook: %d", code)
+	}
+	call("GET", "/api/inbox/accounts", nil, &accs)
+	if len(accs) != 1 || accs[0].Session != "nomor1" {
+		t.Fatalf("setelah webhook dipasang: %+v", accs)
+	}
+
+	if _, err := e.app.Store.ImportLeads(ctx, []store.Lead{{Phone: "6282222222222", Name: "Bimbel A", Category: "Bimbel"}}); err != nil {
+		t.Fatal(err)
+	}
+	var list struct {
+		Chats    []app.InboxChat
+		Warnings []string
+	}
+	if code := call("GET", "/api/inbox/chats", nil, &list); code != 200 {
+		t.Fatalf("chats: %d", code)
+	}
+	if len(list.Chats) != 2 {
+		t.Fatalf("grup tidak boleh tampil, harus 2 chat: %+v", list.Chats)
+	}
+	var a, b app.InboxChat
+	for _, c := range list.Chats {
+		switch c.ChatID {
+		case "6282222222222@c.us":
+			a = c
+		case "6283333333333@c.us":
+			b = c
+		}
+	}
+	if a.LeadID == 0 || a.LeadLabel != "Bimbel" || a.Phone != "6282222222222" || a.LastFromMe || a.LastBody != "berapa harganya?" {
+		t.Fatalf("chat leads: %+v", a)
+	}
+	if b.LeadID != 0 || !b.LastFromMe || b.Session != "nomor1" {
+		t.Fatalf("chat bukan leads: %+v", b)
+	}
+
+	now := time.Now().Unix()
+	e.waha.mu.Lock()
+	e.waha.history = map[string][]map[string]any{"6283333333333@c.us": {
+		{"id": "b2", "timestamp": now, "fromMe": true, "body": "siap kak"},
+		{"id": "b1", "timestamp": now - 60, "fromMe": false, "body": "halo"},
+	}}
+	e.waha.mu.Unlock()
+	var room struct {
+		Messages []app.InboxMessage
+		Lead     *store.Lead
+	}
+	if code := call("GET", "/api/inbox/messages?server=vps1&session=nomor1&chat=6283333333333%40c.us", nil, &room); code != 200 {
+		t.Fatalf("messages: %d", code)
+	}
+	if len(room.Messages) != 2 || room.Messages[0].ID != "b1" || !room.Messages[1].FromMe || room.Lead != nil {
+		t.Fatalf("isi chat harus urut lama ke baru, tanpa leads: %+v", room)
+	}
+	// @lid: nomor ditanyakan ke WAHA lalu dicocokkan ke leads.
+	room.Lead = nil
+	if code := call("GET", "/api/inbox/messages?server=vps1&session=nomor1&chat=99887766%40lid", nil, &room); code != 200 || room.Lead == nil || room.Lead.Name != "Bimbel A" {
+		t.Fatalf("chat @lid harus ketemu leads-nya: %d %+v", code, room.Lead)
+	}
+	if code := call("GET", "/api/inbox/messages?server=vps1&session=nomor1&chat=123%40g.us", nil, nil); code != 400 {
+		t.Fatalf("grup harus ditolak, dapat %d", code)
+	}
+
+	if code := call("POST", "/api/sessions/vps1/nomor1/webhook", map[string]bool{"on": false}, nil); code != 200 {
+		t.Fatalf("lepas webhook: %d", code)
+	}
+	if code := call("GET", "/api/inbox/chats?session=nomor1", nil, nil); code != 403 {
+		t.Fatalf("setelah webhook dilepas harus 403, dapat %d", code)
+	}
+}
