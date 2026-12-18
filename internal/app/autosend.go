@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log/slog"
 	"regexp"
 	"strings"
@@ -71,6 +72,10 @@ type AutoSendConfig struct {
 	Numbers []store.Account `json:"numbers"`
 	// Jeda minimal antarpesan per nomor, menit (minimal 60).
 	IntervalMinutes int `json:"interval_minutes"`
+	// Jeda maksimal, menit. Kalau lebih besar dari IntervalMinutes, jeda tiap
+	// kiriman diacak di rentang itu supaya jaraknya tidak selalu sama.
+	// 0 atau <= IntervalMinutes berarti jeda tetap.
+	IntervalMaxMinutes int `json:"interval_max_minutes"`
 	// Jam aktif WIB: mulai <= jam < selesai.
 	StartHour int `json:"start_hour"`
 	EndHour   int `json:"end_hour"`
@@ -79,7 +84,7 @@ type AutoSendConfig struct {
 const autoSendKey = "autosend"
 
 func defaultAutoSend() AutoSendConfig {
-	return AutoSendConfig{Numbers: []store.Account{}, IntervalMinutes: 60, StartHour: 8, EndHour: 20}
+	return AutoSendConfig{Numbers: []store.Account{}, IntervalMinutes: 60, IntervalMaxMinutes: 90, StartHour: 8, EndHour: 20}
 }
 
 func (a *App) AutoSend(ctx context.Context) (AutoSendConfig, error) {
@@ -94,6 +99,14 @@ func (a *App) AutoSend(ctx context.Context) (AutoSendConfig, error) {
 func (a *App) SetAutoSend(ctx context.Context, cfg AutoSendConfig) (AutoSendConfig, error) {
 	if cfg.IntervalMinutes < 60 {
 		return cfg, errors.New("jeda per nomor minimal 60 menit")
+	}
+	if cfg.IntervalMaxMinutes != 0 {
+		if cfg.IntervalMaxMinutes < cfg.IntervalMinutes {
+			return cfg, errors.New("jeda maksimal tidak boleh lebih kecil dari jeda minimal")
+		}
+		if cfg.IntervalMaxMinutes > 1440 {
+			return cfg, errors.New("jeda maksimal paling lama 1440 menit (24 jam)")
+		}
 	}
 	if cfg.StartHour < 0 || cfg.EndHour > 24 || cfg.StartHour >= cfg.EndHour {
 		return cfg, errors.New("jam aktif tidak valid (mulai harus lebih kecil dari selesai, 0-24)")
@@ -119,6 +132,16 @@ func (a *App) SetAutoSend(ctx context.Context, cfg AutoSendConfig) (AutoSendConf
 		return cfg, errors.New("pilih minimal satu nomor pengirim sebelum menyalakan auto kirim")
 	}
 	return cfg, a.Store.SetSetting(ctx, autoSendKey, cfg)
+}
+
+// AssignLeads memindahkan banyak leads ke satu nomor WA; server & sesi kosong
+// melepaskan kepemilikannya.
+func (a *App) AssignLeads(ctx context.Context, ids []int64, server, session string) (int, error) {
+	acc, err := a.LeadAccount(server, session)
+	if err != nil {
+		return 0, err
+	}
+	return a.Store.AssignAccount(ctx, ids, store.Account{Server: acc[0], Session: acc[1]})
 }
 
 // ---- Status & log ----
@@ -174,6 +197,36 @@ func (a *App) autoInterval(cfg AutoSendConfig) time.Duration {
 	return d
 }
 
+// autoGap: jeda yang harus dilewati sebuah nomor sebelum boleh mengirim lagi.
+// Diacak dalam rentang [min, maks] karena jarak yang presisi 60 menit terus
+// menerus adalah pola yang gampang dikenali sebagai bot. Angka acaknya
+// diturunkan dari nomor + waktu kirim terakhir, bukan diundi tiap kali
+// dipanggil: selama kiriman terakhirnya belum berubah nilainya tetap, jadi
+// jadwal "boleh kirim lagi" di dashboard tidak loncat-loncat tiap menit, dan
+// jeda yang benar-benar terpakai tidak bias ke batas bawah.
+func (a *App) autoGap(cfg AutoSendConfig, n store.Account, last time.Time) time.Duration {
+	lo := a.autoInterval(cfg)
+	hi := time.Duration(cfg.IntervalMaxMinutes) * time.Minute
+	if hi <= lo || last.IsZero() {
+		return lo
+	}
+	h := fnv.New64a()
+	fmt.Fprintf(h, "%s|%s|%d", n.Server, n.Session, last.Unix())
+	spread := int64(hi-lo)/int64(time.Minute) + 1
+	return lo + time.Duration(int64(h.Sum64()%uint64(spread)))*time.Minute
+}
+
+// avgGap: jeda rata-rata, dipakai untuk memperkirakan kapasitas per hari
+// sekarang jedanya tidak lagi satu angka tetap.
+func (a *App) avgGap(cfg AutoSendConfig) time.Duration {
+	lo := a.autoInterval(cfg)
+	hi := time.Duration(cfg.IntervalMaxMinutes) * time.Minute
+	if hi <= lo {
+		return lo
+	}
+	return (lo + hi) / 2
+}
+
 func inHours(cfg AutoSendConfig, t time.Time) bool {
 	h := t.In(WIB).Hour()
 	return h >= cfg.StartHour && h < cfg.EndHour
@@ -199,7 +252,7 @@ func (a *App) AutoSendStatus(ctx context.Context) (*AutoSendStatus, error) {
 		ns := AutoNumberState{Server: n.Server, Session: n.Session, NextAt: now.In(WIB).Format(time.RFC3339)}
 		if !last.IsZero() {
 			ns.LastSent = last.In(WIB).Format(time.RFC3339)
-			if next := last.Add(a.autoInterval(cfg)); next.After(now) {
+			if next := last.Add(a.autoGap(cfg, n, last)); next.After(now) {
 				ns.NextAt = next.In(WIB).Format(time.RFC3339)
 			}
 		}
@@ -252,7 +305,6 @@ func (a *App) AutoSendTick(ctx context.Context) int {
 	if err != nil || !cfg.Enabled || len(cfg.Numbers) == 0 || !inHours(cfg, a.now()) {
 		return 0
 	}
-	interval := a.autoInterval(cfg)
 	// Rotasi: nomor pertama bergeser tiap putaran supaya antrian terbagi rata.
 	a.autoMu.Lock()
 	start := a.autoRotor % len(cfg.Numbers)
@@ -263,7 +315,7 @@ func (a *App) AutoSendTick(ctx context.Context) int {
 	for i := range cfg.Numbers {
 		n := cfg.Numbers[(start+i)%len(cfg.Numbers)]
 		last, err := a.Store.LastColdSend(ctx, n.Server, n.Session)
-		if err != nil || (!last.IsZero() && a.now().Sub(last) < interval) {
+		if err != nil || (!last.IsZero() && a.now().Sub(last) < a.autoGap(cfg, n, last)) {
 			continue
 		}
 		if a.autoSendOne(ctx, n) {

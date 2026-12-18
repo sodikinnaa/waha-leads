@@ -124,9 +124,15 @@ func Handler(a *app.App) http.Handler {
 	}))
 	mux.Handle("GET /api/leads", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		list, err := a.Store.ListLeads(r.Context(), store.LeadFilter{
+		f := store.LeadFilter{
 			Status: q.Get("status"), Q: q.Get("q"), Account: accountQuery(r), WACheck: q.Get("wa_check"), Label: q.Get("label"),
-		}, 500)
+		}
+		// has_draft: "true" sudah dipasangi pesan auto kirim, "false" belum.
+		if v := q.Get("has_draft"); v == "true" || v == "false" {
+			b := v == "true"
+			f.HasDraft = &b
+		}
+		list, err := a.Store.ListLeads(r.Context(), f, 500)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return

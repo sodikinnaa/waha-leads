@@ -1463,11 +1463,17 @@ func TestStatsEndpoint(t *testing.T) {
 	if s.Today.FailedAuto < 1 {
 		t.Fatalf("nomor yang tidak terdaftar harus tercatat gagal, dapat %d", s.Today.FailedAuto)
 	}
-	if s.Today.Replies != 1 {
-		t.Fatalf("balasan harus 1, dapat %d", s.Today.Replies)
+	if s.Today.Replies != 1 || s.Today.Repliers != 1 {
+		t.Fatalf("balasan: %d pesan dari %d leads, harusnya 1 dari 1", s.Today.Replies, s.Today.Repliers)
+	}
+	if s.Totals.Sent != 1 || s.Totals.Repliers != 1 {
+		t.Fatalf("jumlah rentang: %+v", s.Totals)
 	}
 	if len(s.Numbers) != 1 || s.Numbers[0].Session != "nomor1" || s.Numbers[0].Sent != 1 {
 		t.Fatalf("per nomor: %+v", s.Numbers)
+	}
+	if s.Numbers[0].Replies != 1 || s.Numbers[0].Repliers != 1 {
+		t.Fatalf("balasan per nomor: %+v", s.Numbers[0])
 	}
 	if s.Numbers[0].LastError == "" {
 		t.Fatal("nomor1 harus membawa alasan gagal terakhir")
@@ -1485,5 +1491,232 @@ func TestStatsEndpoint(t *testing.T) {
 	// Tren: titik terakhir adalah hari ini dan memuat kiriman tadi.
 	if lastPoint := s.Series[len(s.Series)-1]; lastPoint.Day != day || lastPoint.Sent != 1 || lastPoint.Replies != 1 {
 		t.Fatalf("titik tren terakhir: %+v", lastPoint)
+	}
+
+	// Disaring ke nomor yang memang bekerja: angkanya tetap.
+	var satu app.Stats
+	if code := call("GET", "/api/stats?day="+day+"&session=nomor1", nil, &satu); code != 200 {
+		t.Fatalf("GET /api/stats disaring: %d", code)
+	}
+	if satu.Session != "nomor1" || satu.Today.SentAuto != 1 || satu.Today.Replies != 1 {
+		t.Fatalf("disaring ke nomor1: %+v", satu.Today)
+	}
+	// Disaring ke nomor lain: nol, dan tabel per nomor tetap utuh karena
+	// memang dipakai untuk membandingkan antar nomor.
+	var lain app.Stats
+	if code := call("GET", "/api/stats?day="+day+"&session=nomor-lain", nil, &lain); code != 200 {
+		t.Fatalf("GET /api/stats nomor lain: %d", code)
+	}
+	if lain.Today.SentAuto != 0 || lain.Today.Replies != 0 || lain.Totals.Sent != 0 {
+		t.Fatalf("nomor lain harus kosong: today=%+v totals=%+v", lain.Today, lain.Totals)
+	}
+	if len(lain.Numbers) != 1 {
+		t.Fatalf("tabel per nomor tidak boleh ikut disaring: %+v", lain.Numbers)
+	}
+	if lain.Funnel.Total != 0 {
+		t.Fatalf("corong harus ikut disaring ke nomor itu, dapat total %d", lain.Funnel.Total)
+	}
+}
+
+// Daftar calon leads bisa ditinjau lebih dulu, disaring per kategori dan
+// status cek nomor WA, lalu pesan hanya diisi ke yang dipilih.
+func TestCandidatesDanIsiPesanTerpilih(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.app.Store.ImportLeads(ctx, []store.Lead{
+		{Phone: "6282222222222", Name: "Bimbel A", Category: "bimbel"},
+		{Phone: "6283333333333", Name: "Bimbel B", Category: "bimbel"},
+		{Phone: "6284444444444", Name: "Laundry C", Category: "laundry"},
+	})
+	now := time.Now()
+	for _, p := range []string{"6282222222222", "6283333333333"} {
+		if err := e.app.Store.SetWACheck(ctx, p, "ok", now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := adminLogin(t, e)
+
+	var all []store.Lead
+	if code := call("GET", "/api/leads/candidates", nil, &all); code != 200 || len(all) != 3 {
+		t.Fatalf("semua calon: %d, %d leads", code, len(all))
+	}
+	var bimbelOK []store.Lead
+	if code := call("GET", "/api/leads/candidates?label=bimbel&wa_check=ok", nil, &bimbelOK); code != 200 || len(bimbelOK) != 2 {
+		t.Fatalf("kategori bimbel + WA valid: %d, %d leads", code, len(bimbelOK))
+	}
+	var belumDicek []store.Lead
+	if code := call("GET", "/api/leads/candidates?wa_check=none", nil, &belumDicek); code != 200 || len(belumDicek) != 1 {
+		t.Fatalf("belum dicek: %d, %d leads", code, len(belumDicek))
+	}
+	if belumDicek[0].Name != "Laundry C" {
+		t.Fatalf("yang belum dicek harusnya Laundry C, dapat %s", belumDicek[0].Name)
+	}
+	var bad map[string]string
+	if code := call("GET", "/api/leads/candidates?wa_check=ngawur", nil, &bad); code != 400 {
+		t.Fatalf("status cek nomor ngawur harus 400, dapat %d", code)
+	}
+
+	// Isi pesan hanya ke satu yang dipilih, walau filternya cocok untuk dua.
+	var res struct{ Updated int }
+	if code := call("POST", "/api/leads/drafts", map[string]any{
+		"text": "Halo {nama}.", "label": "bimbel", "wa_check": "ok", "lead_ids": []int64{bimbelOK[0].ID},
+	}, &res); code != 200 || res.Updated != 1 {
+		t.Fatalf("isi pesan terpilih: %d, updated %d", code, res.Updated)
+	}
+	lead, err := e.app.Store.GetLead(ctx, bimbelOK[1].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lead.Draft != "" {
+		t.Fatalf("leads yang tidak dipilih tidak boleh ikut terisi, dapat %q", lead.Draft)
+	}
+	// Tanpa lead_ids: semua yang cocok filter terisi (yang satu tadi dilewati
+	// karena only_empty).
+	if code := call("POST", "/api/leads/drafts", map[string]any{
+		"text": "Halo {nama}.", "label": "bimbel", "wa_check": "ok", "only_empty": true,
+	}, &res); code != 200 || res.Updated != 1 {
+		t.Fatalf("isi pesan sisanya: %d, updated %d", code, res.Updated)
+	}
+}
+
+// Rentang jeda auto kirim: maks harus >= min dan tidak boleh kebablasan.
+func TestAutoSendRentangJeda(t *testing.T) {
+	e := setup(t)
+	call := adminLogin(t, e)
+	base := map[string]any{
+		"enabled": false, "numbers": []map[string]string{{"session": "nomor1"}},
+		"start_hour": 8, "end_hour": 20,
+	}
+	with := func(min, max int) map[string]any {
+		m := map[string]any{"interval_minutes": min, "interval_max_minutes": max}
+		for k, v := range base {
+			m[k] = v
+		}
+		return m
+	}
+	var st app.AutoSendStatus
+	if code := call("PUT", "/api/autosend", with(60, 90), &st); code != 200 {
+		t.Fatalf("rentang 60-90 harus diterima, dapat %d", code)
+	}
+	if st.Config.IntervalMaxMinutes != 90 {
+		t.Fatalf("jeda maks tersimpan: %d", st.Config.IntervalMaxMinutes)
+	}
+	// Jeda tetap (maks 0) tetap boleh.
+	if code := call("PUT", "/api/autosend", with(60, 0), &st); code != 200 {
+		t.Fatalf("jeda tetap harus diterima, dapat %d", code)
+	}
+	var errRes map[string]string
+	if code := call("PUT", "/api/autosend", with(90, 60), &errRes); code != 400 {
+		t.Fatalf("maks lebih kecil dari min harus 400, dapat %d", code)
+	}
+	if code := call("PUT", "/api/autosend", with(60, 2000), &errRes); code != 400 {
+		t.Fatalf("maks 2000 menit harus 400, dapat %d", code)
+	}
+}
+
+// Tabel leads bisa disaring ke yang belum punya pesan auto kirim, supaya
+// kelihatan mana yang masih perlu dipasangi template.
+func TestLeadsFilterPunyaPesan(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.app.Store.ImportLeads(ctx, []store.Lead{
+		{Phone: "6282222222222", Name: "Sudah", Draft: "Halo Kak."},
+		{Phone: "6283333333333", Name: "Belum A"},
+		{Phone: "6284444444444", Name: "Belum B"},
+	})
+	call := adminLogin(t, e)
+
+	names := func(query string) []string {
+		var out []store.Lead
+		if code := call("GET", "/api/leads"+query, nil, &out); code != 200 {
+			t.Fatalf("GET /api/leads%s: %d", query, code)
+		}
+		n := []string{}
+		for _, l := range out {
+			n = append(n, l.Name)
+		}
+		return n
+	}
+	if got := names(""); len(got) != 3 {
+		t.Fatalf("tanpa filter harus 3, dapat %v", got)
+	}
+	if got := names("?has_draft=false"); len(got) != 2 {
+		t.Fatalf("belum punya pesan harus 2, dapat %v", got)
+	}
+	if got := names("?has_draft=true"); len(got) != 1 || got[0] != "Sudah" {
+		t.Fatalf("sudah punya pesan: %v", got)
+	}
+	// Digabung dengan filter lain, dan nilai ngawur diabaikan (bukan error).
+	if got := names("?has_draft=false&status=belum_dichat"); len(got) != 2 {
+		t.Fatalf("belum punya pesan + belum dichat: %v", got)
+	}
+	if got := names("?has_draft=ngawur"); len(got) != 3 {
+		t.Fatalf("nilai ngawur harus diabaikan, dapat %v", got)
+	}
+}
+
+// Bulk assign: banyak leads dipindah ke satu nomor sekaligus. Leads yang sudah
+// ada percakapannya tidak ikut, karena nomor pemegangnya catatan siapa yang
+// benar-benar mengirim.
+func TestAssignLeadsMassal(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.app.Store.ImportLeads(ctx, []store.Lead{
+		{Phone: "6282222222222", Name: "Baru A"},
+		{Phone: "6283333333333", Name: "Baru B"},
+		{Phone: "6284444444444", Name: "Sudah ngobrol"},
+	})
+	// Satu leads sudah punya percakapan lewat nomor2.
+	if _, err := e.app.Store.RecordMessage(ctx, "in-1", "6284444444444", store.Message{
+		Server: "vps1", Session: "nomor2", ChatID: "6284444444444@c.us", TS: time.Now().Unix(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	all, _ := e.app.Store.ListLeads(ctx, store.LeadFilter{}, 100)
+	ids := []int64{}
+	for _, l := range all {
+		ids = append(ids, l.ID)
+	}
+	call := adminLogin(t, e)
+
+	var res struct{ Updated int }
+	if code := call("POST", "/api/leads/assign", map[string]any{
+		"lead_ids": ids, "session": "nomor1",
+	}, &res); code != 200 || res.Updated != 2 {
+		t.Fatalf("pindah ke nomor1: %d, updated %d (harus 2)", code, res.Updated)
+	}
+	byName := func(name string) store.Lead {
+		for _, l := range all {
+			if l.Name == name {
+				got, err := e.app.Store.GetLead(ctx, l.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return *got
+			}
+		}
+		t.Fatalf("leads %s tidak ada", name)
+		return store.Lead{}
+	}
+	if got := byName("Baru A"); got.WASession != "nomor1" || got.WAServer != "vps1" {
+		t.Fatalf("Baru A: %s/%s", got.WAServer, got.WASession)
+	}
+	if got := byName("Sudah ngobrol"); got.WASession != "nomor2" {
+		t.Fatalf("leads yang sudah ngobrol tidak boleh dipindah, jadi %s", got.WASession)
+	}
+
+	// Server & sesi kosong = lepaskan.
+	if code := call("POST", "/api/leads/assign", map[string]any{"lead_ids": ids}, &res); code != 200 || res.Updated != 2 {
+		t.Fatalf("lepaskan: %d, updated %d", code, res.Updated)
+	}
+	if got := byName("Baru A"); got.WASession != "" || got.WAServer != "" {
+		t.Fatalf("Baru A harus lepas, dapat %s/%s", got.WAServer, got.WASession)
+	}
+	// Sesi yang tidak ada ditolak.
+	var errRes map[string]string
+	if code := call("POST", "/api/leads/assign", map[string]any{
+		"lead_ids": ids, "server": "tidak-ada", "session": "nomor1",
+	}, &errRes); code == 200 {
+		t.Fatal("server yang tidak ada harus ditolak")
 	}
 }

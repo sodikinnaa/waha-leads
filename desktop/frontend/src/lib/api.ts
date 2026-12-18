@@ -67,6 +67,13 @@ export interface Template {
   body: string;
 }
 
+/** Pilihan filter pesan auto kirim di tabel leads. */
+export const DRAFT_FILTERS = [
+  { value: "", label: "Semua pesan" },
+  { value: "true", label: "Sudah ada pesan" },
+  { value: "false", label: "Belum ada pesan" },
+];
+
 export const WA_CHECKS = [
   { value: "", label: "Semua status WA" },
   { value: "ok", label: "WA valid" },
@@ -97,11 +104,24 @@ export interface DraftInput {
   session?: string;
   only_empty?: boolean;
   label?: string;
+  /** "" semua, "ok" terdaftar, "invalid" tidak terdaftar, "none" belum dicek. */
+  wa_check?: string;
+}
+
+/** Filter calon leads (selalu hanya yang berstatus belum dichat). */
+export interface CandidateFilter {
+  server?: string;
+  session?: string;
+  only_empty?: boolean;
+  label?: string;
+  wa_check?: string;
 }
 
 export interface AutoSendConfig {
   enabled: boolean;
   numbers: { Server: string; Session: string }[];
+  /** Jeda maks per nomor (menit). Lebih besar dari interval_minutes = jeda diacak. */
+  interval_max_minutes: number;
   interval_minutes: number;
   start_hour: number;
   end_hour: number;
@@ -266,7 +286,9 @@ export interface TodayStats {
   sent_auto: number;
   failed_auto: number;
   sent_manual: number;
+  /** replies = jumlah pesan balasan; repliers = jumlah leads yang membalas. */
   replies: number;
+  repliers: number;
   new_leads: number;
   minat: number;
   deal: number;
@@ -278,6 +300,8 @@ export interface NumberDay {
   session: string;
   sent: number;
   failed: number;
+  replies: number;
+  repliers: number;
   last_sent?: string;
   last_error?: string;
 }
@@ -287,6 +311,16 @@ export interface DayPoint {
   sent: number;
   failed: number;
   replies: number;
+  repliers: number;
+}
+
+/** Jumlah sepanjang rentang tren. repliers dihitung unik sepanjang rentang,
+ *  jadi sengaja bukan hasil penjumlahan angka harian. */
+export interface RangeTotals {
+  sent: number;
+  failed: number;
+  replies: number;
+  repliers: number;
 }
 
 /** Corong kumulatif: tiap tahap menghitung leads yang pernah sampai ke sana. */
@@ -316,7 +350,10 @@ export interface Stats {
   day: string;
   now: string;
   days: number;
+  server?: string;
+  session?: string;
   today: TodayStats;
+  totals: RangeTotals;
   numbers: NumberDay[];
   series: DayPoint[];
   funnel: Funnel;
@@ -335,7 +372,8 @@ export interface Api {
   Accounts(): Promise<Account[]>;
   /** waCheck: "" semua, "ok" valid, "invalid" tidak valid, "none" belum dicek. */
   /** label: "" semua, "-" belum berlabel. */
-  Leads(status: string, q: string, server: string, session: string, waCheck: string, label: string): Promise<Lead[]>;
+  /** hasDraft: "" semua, "true" sudah ada pesan, "false" belum ada pesan. */
+  Leads(status: string, q: string, server: string, session: string, waCheck: string, label: string, hasDraft: string): Promise<Lead[]>;
   Labels(): Promise<LabelCount[]>;
   Counts(): Promise<Record<string, number>>;
   Lead(id: number): Promise<LeadDetail>;
@@ -358,8 +396,13 @@ export interface Api {
   SaveTemplate(t: Template): Promise<Template>;
   DeleteTemplate(id: number): Promise<void>;
   ApplyDrafts(input: DraftInput): Promise<{ updated: number }>;
-  /** day "" = hari ini WIB; days = panjang tren (default 14). */
-  Stats(day: string, days: number): Promise<Stats>;
+  /** Calon leads yang cocok dengan filter, untuk ditinjau sebelum diisi pesan. */
+  Candidates(filter: CandidateFilter): Promise<Lead[]>;
+  /** Pindahkan banyak leads ke satu nomor WA; server & session kosong melepaskan. */
+  AssignLeads(input: { lead_ids: number[]; server: string; session: string }): Promise<{ updated: number }>;
+  /** day "" = hari ini WIB; days = panjang tren (default 14);
+   *  session "" = semua nomor WA. */
+  Stats(day: string, days: number, server: string, session: string): Promise<Stats>;
   AutoSendStatus(): Promise<AutoSendStatus>;
   SetAutoSend(cfg: AutoSendConfig): Promise<AutoSendStatus>;
   CheckNumbers(input: CheckInput): Promise<CheckReport>;

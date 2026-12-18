@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -43,14 +44,40 @@ type Event struct {
 	Detail  string `json:"detail,omitempty"`
 }
 
+// StatsFilter membatasi hitungan ke satu nomor WhatsApp. Session kosong
+// berarti semua nomor.
+type StatsFilter struct{ Server, Session string }
+
+func (f StatsFilter) Active() bool { return f.Session != "" }
+
+// cond membangun potongan SQL penyaring. Awalan p menyesuaikan nama kolom:
+// "" untuk events/messages (server, session), "wa_" untuk leads.
+func (f StatsFilter) cond(p string) (string, []any) {
+	if f.Session == "" {
+		return "", nil
+	}
+	if f.Server == "" {
+		return " AND " + p + "session = ?", []any{f.Session}
+	}
+	return " AND " + p + "server = ? AND " + p + "session = ?", []any{f.Server, f.Session}
+}
+
 // Day mengembalikan tanggal WIB (YYYY-MM-DD) dari sebuah waktu.
 func Day(t time.Time) string { return t.In(WIB).Format("2006-01-02") }
 
-// dayRange: batas unix [awal, akhir) dari satu hari WIB.
-func dayRange(day string) (int64, int64, error) {
+func parseDay(day string) (time.Time, error) {
 	t, err := time.ParseInLocation("2006-01-02", day, WIB)
 	if err != nil {
-		return 0, 0, fmt.Errorf("tanggal harus format YYYY-MM-DD: %w", err)
+		return t, fmt.Errorf("tanggal harus format YYYY-MM-DD: %w", err)
+	}
+	return t, nil
+}
+
+// dayRange: batas unix [awal, akhir) dari satu hari WIB.
+func dayRange(day string) (int64, int64, error) {
+	t, err := parseDay(day)
+	if err != nil {
+		return 0, 0, err
 	}
 	return t.Unix(), t.AddDate(0, 0, 1).Unix(), nil
 }
@@ -72,7 +99,10 @@ type TodayStats struct {
 	SentAuto   int `json:"sent_auto"`
 	FailedAuto int `json:"failed_auto"`
 	SentManual int `json:"sent_manual"`
+	// Replies: jumlah pesan balasan. Repliers: jumlah leads yang membalas.
+	// Keduanya beda: satu leads bisa mengirim beberapa pesan.
 	Replies    int `json:"replies"`
+	Repliers   int `json:"repliers"`
 	NewLeads   int `json:"new_leads"`
 	Minat      int `json:"minat"`
 	Deal       int `json:"deal"`
@@ -81,14 +111,16 @@ type TodayStats struct {
 
 // StatsDay menghitung angka sebuah hari WIB: kirim & perubahan status dari
 // tabel events, balasan dari tabel messages, leads baru dari tabel leads.
-func (s *Store) StatsDay(ctx context.Context, day string) (TodayStats, error) {
+func (s *Store) StatsDay(ctx context.Context, day string, f StatsFilter) (TodayStats, error) {
 	var t TodayStats
 	from, to, err := dayRange(day)
 	if err != nil {
 		return t, err
 	}
+	cond, fargs := f.cond("")
 	rows, err := s.db.QueryContext(ctx, `SELECT kind, source, ok, detail, COUNT(*)
-		FROM events WHERE day = ? GROUP BY kind, source, ok, detail`, day)
+		FROM events WHERE day = ?`+cond+` GROUP BY kind, source, ok, detail`,
+		append([]any{day}, fargs...)...)
 	if err != nil {
 		return t, err
 	}
@@ -123,13 +155,15 @@ func (s *Store) StatsDay(ctx context.Context, day string) (TodayStats, error) {
 		return t, err
 	}
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM messages WHERE from_me = 0 AND ts >= ? AND ts < ?`,
-		from, to).Scan(&t.Replies); err != nil {
+		`SELECT COUNT(*), COUNT(DISTINCT lead_id) FROM messages
+			WHERE from_me = 0 AND ts >= ? AND ts < ?`+cond,
+		append([]any{from, to}, fargs...)...).Scan(&t.Replies, &t.Repliers); err != nil {
 		return t, err
 	}
+	lcond, largs := f.cond("wa_")
 	err = s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM leads WHERE created_at >= ? AND created_at < ?`,
-		from, to).Scan(&t.NewLeads)
+		`SELECT COUNT(*) FROM leads WHERE created_at >= ? AND created_at < ?`+lcond,
+		append([]any{from, to}, largs...)...).Scan(&t.NewLeads)
 	return t, err
 }
 
@@ -142,21 +176,22 @@ func statusAfter(detail string) string {
 
 // DayPoint: satu titik di grafik tren.
 type DayPoint struct {
-	Day     string `json:"day"`
-	Sent    int    `json:"sent"`
-	Failed  int    `json:"failed"`
-	Replies int    `json:"replies"`
+	Day      string `json:"day"`
+	Sent     int    `json:"sent"`
+	Failed   int    `json:"failed"`
+	Replies  int    `json:"replies"`
+	Repliers int    `json:"repliers"`
 }
 
 // StatsSeries mengembalikan deret harian sepanjang days hari sampai hari ini
 // (WIB), termasuk hari-hari kosong supaya grafiknya tidak bolong.
-func (s *Store) StatsSeries(ctx context.Context, today string, days int) ([]DayPoint, error) {
+func (s *Store) StatsSeries(ctx context.Context, today string, days int, f StatsFilter) ([]DayPoint, error) {
 	if days < 1 {
 		days = 1
 	}
-	end, err := time.ParseInLocation("2006-01-02", today, WIB)
+	end, err := parseDay(today)
 	if err != nil {
-		return nil, fmt.Errorf("tanggal harus format YYYY-MM-DD: %w", err)
+		return nil, err
 	}
 	start := end.AddDate(0, 0, -(days - 1))
 	out := make([]DayPoint, 0, days)
@@ -166,9 +201,11 @@ func (s *Store) StatsSeries(ctx context.Context, today string, days int) ([]DayP
 		out = append(out, DayPoint{Day: Day(d)})
 	}
 	from, to := start.Unix(), end.AddDate(0, 0, 1).Unix()
+	cond, fargs := f.cond("")
 
 	rows, err := s.db.QueryContext(ctx, `SELECT day, ok, COUNT(*) FROM events
-		WHERE kind = ? AND ts >= ? AND ts < ? GROUP BY day, ok`, EventSend, from, to)
+		WHERE kind = ? AND ts >= ? AND ts < ?`+cond+` GROUP BY day, ok`,
+		append([]any{EventSend, from, to}, fargs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -193,23 +230,63 @@ func (s *Store) StatsSeries(ctx context.Context, today string, days int) ([]DayP
 		return nil, err
 	}
 
-	rows, err = s.db.QueryContext(ctx, `SELECT strftime('%Y-%m-%d', ts + ?, 'unixepoch') AS d, COUNT(*)
-		FROM messages WHERE from_me = 0 AND ts >= ? AND ts < ? GROUP BY d`, wibOffset, from, to)
+	rows, err = s.db.QueryContext(ctx, `SELECT strftime('%Y-%m-%d', ts + ?, 'unixepoch') AS d,
+			COUNT(*), COUNT(DISTINCT lead_id)
+		FROM messages WHERE from_me = 0 AND ts >= ? AND ts < ?`+cond+` GROUP BY d`,
+		append([]any{wibOffset, from, to}, fargs...)...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var day string
-		var n int
-		if err := rows.Scan(&day, &n); err != nil {
+		var n, uniq int
+		if err := rows.Scan(&day, &n, &uniq); err != nil {
 			return nil, err
 		}
 		if i, found := idx[day]; found {
 			out[i].Replies += n
+			out[i].Repliers += uniq
 		}
 	}
 	return out, rows.Err()
+}
+
+// RangeTotals: jumlah sepanjang rentang tren. Repliers dihitung unik sepanjang
+// seluruh rentang, jadi sengaja tidak diambil dari menjumlahkan angka harian:
+// satu leads yang membalas di dua hari hanya dihitung sekali di sini.
+type RangeTotals struct {
+	Sent     int `json:"sent"`
+	Failed   int `json:"failed"`
+	Replies  int `json:"replies"`
+	Repliers int `json:"repliers"`
+}
+
+// StatsTotals menjumlahkan days hari terakhir sampai today (WIB).
+func (s *Store) StatsTotals(ctx context.Context, today string, days int, f StatsFilter) (RangeTotals, error) {
+	var t RangeTotals
+	if days < 1 {
+		days = 1
+	}
+	end, err := parseDay(today)
+	if err != nil {
+		return t, err
+	}
+	from := end.AddDate(0, 0, -(days - 1)).Unix()
+	to := end.AddDate(0, 0, 1).Unix()
+	cond, fargs := f.cond("")
+
+	if err := s.db.QueryRowContext(ctx, `SELECT
+			COALESCE(SUM(CASE WHEN ok THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN ok THEN 0 ELSE 1 END), 0)
+		FROM events WHERE kind = ? AND ts >= ? AND ts < ?`+cond,
+		append([]any{EventSend, from, to}, fargs...)...).Scan(&t.Sent, &t.Failed); err != nil {
+		return t, err
+	}
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(DISTINCT lead_id)
+		FROM messages WHERE from_me = 0 AND ts >= ? AND ts < ?`+cond,
+		append([]any{from, to}, fargs...)...).Scan(&t.Replies, &t.Repliers)
+	return t, err
 }
 
 // NumberDay: hasil satu nomor WhatsApp pada satu hari.
@@ -218,37 +295,90 @@ type NumberDay struct {
 	Session   string `json:"session"`
 	Sent      int    `json:"sent"`
 	Failed    int    `json:"failed"`
+	Replies   int    `json:"replies"`
+	Repliers  int    `json:"repliers"`
 	LastSent  string `json:"last_sent,omitempty"`
 	LastError string `json:"last_error,omitempty"`
 }
 
-// StatsNumbers: hasil per nomor pada satu hari WIB, diurutkan per nomor.
+// StatsNumbers: hasil per nomor pada satu hari WIB. Tidak disaring: tabel ini
+// justru dipakai untuk membandingkan antar nomor. Nomor yang hanya menerima
+// balasan (tanpa mengirim apa pun hari itu) tetap muncul.
 func (s *Store) StatsNumbers(ctx context.Context, day string) ([]NumberDay, error) {
+	from, to, err := dayRange(day)
+	if err != nil {
+		return nil, err
+	}
+	byKey := map[string]*NumberDay{}
+	at := func(server, session string) *NumberDay {
+		k := server + "|" + session
+		if n, ok := byKey[k]; ok {
+			return n
+		}
+		n := &NumberDay{Server: server, Session: session}
+		byKey[k] = n
+		return n
+	}
+
 	rows, err := s.db.QueryContext(ctx, `SELECT server, session,
 			SUM(CASE WHEN ok THEN 1 ELSE 0 END),
 			SUM(CASE WHEN ok THEN 0 ELSE 1 END),
 			MAX(CASE WHEN ok THEN ts ELSE 0 END)
 		FROM events WHERE kind = ? AND day = ? AND session <> ''
-		GROUP BY server, session ORDER BY server, session`, EventSend, day)
+		GROUP BY server, session`, EventSend, day)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []NumberDay{}
 	for rows.Next() {
-		var n NumberDay
+		var server, session string
+		var sent, failed int
 		var last int64
-		if err := rows.Scan(&n.Server, &n.Session, &n.Sent, &n.Failed, &last); err != nil {
+		if err := rows.Scan(&server, &session, &sent, &failed, &last); err != nil {
+			rows.Close()
 			return nil, err
 		}
+		n := at(server, session)
+		n.Sent, n.Failed = sent, failed
 		if last > 0 {
 			n.LastSent = time.Unix(last, 0).In(WIB).Format(time.RFC3339)
 		}
-		out = append(out, n)
 	}
+	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+
+	rows, err = s.db.QueryContext(ctx, `SELECT server, session, COUNT(*), COUNT(DISTINCT lead_id)
+		FROM messages WHERE from_me = 0 AND ts >= ? AND ts < ? AND session <> ''
+		GROUP BY server, session`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var server, session string
+		var replies, repliers int
+		if err := rows.Scan(&server, &session, &replies, &repliers); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		n := at(server, session)
+		n.Replies, n.Repliers = replies, repliers
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	out := make([]NumberDay, 0, len(byKey))
+	for _, n := range byKey {
+		out = append(out, *n)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Server != out[j].Server {
+			return out[i].Server < out[j].Server
+		}
+		return out[i].Session < out[j].Session
+	})
 	for i := range out {
 		var detail string
 		err := s.db.QueryRowContext(ctx, `SELECT detail FROM events
@@ -263,16 +393,43 @@ func (s *Store) StatsNumbers(ctx context.Context, day string) ([]NumberDay, erro
 	return out, nil
 }
 
+// StatsFunnel: jumlah leads per status, boleh disaring per nomor pemegangnya.
+func (s *Store) StatsFunnel(ctx context.Context, f StatsFilter) (map[string]int, error) {
+	out := map[string]int{}
+	for _, st := range Statuses {
+		out[st] = 0
+	}
+	cond, args := f.cond("wa_")
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT status, COUNT(*) FROM leads WHERE 1 = 1`+cond+` GROUP BY status`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var st string
+		var n int
+		if err := rows.Scan(&st, &n); err != nil {
+			return nil, err
+		}
+		out[st] = n
+	}
+	return out, rows.Err()
+}
+
 // RecentFailures: kegagalan kirim terakhir beserta alasannya, lintas hari,
 // lengkap dengan nama & nomor leads supaya bisa langsung ditindaklanjuti.
-func (s *Store) RecentFailures(ctx context.Context, limit int) ([]Event, error) {
+func (s *Store) RecentFailures(ctx context.Context, limit int, f StatsFilter) ([]Event, error) {
 	if limit < 1 || limit > 200 {
 		limit = 20
 	}
+	cond, fargs := f.cond("e.")
+	args := append([]any{EventSend}, fargs...)
 	rows, err := s.db.QueryContext(ctx, `SELECT e.ts, e.source, e.server, e.session, e.detail,
 			COALESCE(e.lead_id, 0), COALESCE(l.name, ''), COALESCE(l.phone, '')
 		FROM events e LEFT JOIN leads l ON l.id = e.lead_id
-		WHERE e.kind = ? AND e.ok = 0 ORDER BY e.ts DESC LIMIT ?`, EventSend, limit)
+		WHERE e.kind = ? AND e.ok = 0`+cond+` ORDER BY e.ts DESC LIMIT ?`,
+		append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}

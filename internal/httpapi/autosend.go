@@ -19,11 +19,16 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 
 // Ringkasan monitoring: angka hari ini, per nomor, tren, corong, kegagalan.
-// ?day=YYYY-MM-DD (default hari ini WIB) & ?days=N (panjang tren, default 14).
+// ?day=YYYY-MM-DD (default hari ini WIB), ?days=N (panjang tren, default 14),
+// ?session= & ?server= untuk membatasi ke satu nomor WhatsApp.
 func registerStats(mux *http.ServeMux, a *app.App, adminOnly func(http.HandlerFunc) http.Handler) {
 	mux.Handle("GET /api/stats", adminOnly(func(w http.ResponseWriter, r *http.Request) {
-		days, _ := strconv.Atoi(r.URL.Query().Get("days"))
-		s, err := a.Stats(r.Context(), strings.TrimSpace(r.URL.Query().Get("day")), days)
+		q := r.URL.Query()
+		days, _ := strconv.Atoi(q.Get("days"))
+		s, err := a.Stats(r.Context(), strings.TrimSpace(q.Get("day")), days, store.StatsFilter{
+			Server:  strings.TrimSpace(q.Get("server")),
+			Session: strings.TrimSpace(q.Get("session")),
+		})
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -83,18 +88,57 @@ func registerAutoSend(mux *http.ServeMux, a *app.App, adminOnly func(http.Handle
 			Session    string  `json:"session"`
 			OnlyEmpty  bool    `json:"only_empty"`
 			Label      string  `json:"label"`
+			WACheck    string  `json:"wa_check"`
 		}
 		if !decode(w, r, &in) {
 			return
 		}
 		n, err := a.ApplyDrafts(r.Context(), in.TemplateID, in.Text, store.DraftTarget{
-			IDs: in.LeadIDs, Account: store.Account{Server: strings.TrimSpace(in.Server), Session: strings.TrimSpace(in.Session)}, OnlyEmpty: in.OnlyEmpty, Label: in.Label,
+			IDs: in.LeadIDs, Account: store.Account{Server: strings.TrimSpace(in.Server), Session: strings.TrimSpace(in.Session)},
+			OnlyEmpty: in.OnlyEmpty, Label: in.Label, WACheck: in.WACheck,
 		})
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]int{"updated": n})
+	}))
+
+	// Pindahkan banyak leads sekaligus ke satu nomor WA. server & session
+	// kosong melepaskan kepemilikannya.
+	mux.Handle("POST /api/leads/assign", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			LeadIDs []int64 `json:"lead_ids"`
+			Server  string  `json:"server"`
+			Session string  `json:"session"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		n, err := a.AssignLeads(r.Context(), in.LeadIDs, in.Server, in.Session)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]int{"updated": n})
+	}))
+
+	// Calon leads yang cocok dengan filter, untuk ditinjau & dipilih sebelum
+	// pesannya diisi. Hanya leads berstatus belum dichat yang belum pernah
+	// dikirimi, sama persis dengan sasaran POST /api/leads/drafts.
+	mux.Handle("GET /api/leads/candidates", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		leads, err := a.Store.QueueCandidates(r.Context(), store.DraftTarget{
+			Account:   store.Account{Server: strings.TrimSpace(q.Get("server")), Session: strings.TrimSpace(q.Get("session"))},
+			OnlyEmpty: q.Get("only_empty") == "true",
+			Label:     q.Get("label"),
+			WACheck:   strings.TrimSpace(q.Get("wa_check")),
+		})
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, leads)
 	}))
 
 	mux.Handle("GET /api/autosend", adminOnly(func(w http.ResponseWriter, r *http.Request) {
