@@ -48,6 +48,12 @@ let leads: Lead[] = names.map((name, i) => {
     wa_server: inH || outH ? "vps1" : "",
     wa_session: inH || outH ? (i % 3 === 2 ? "nomor2" : "nomor1") : "",
     wa_check: inH || outH ? "ok" : i % 7 === 3 ? "invalid" : i % 2 ? "ok" : "",
+    // Sebagian calon leads sudah dipasangi pesan, sebagian belum, supaya
+    // filter "Belum ada pesan" ada bedanya di mode contoh.
+    draft:
+      !inH && !outH && status === "belum_dichat" && i % 3 === 0
+        ? `Halo Kak ${name}, perkenalkan saya dari Siap Digital. Kami bantu ${catOf(name)} punya sistem absensi & pembayaran online. Boleh saya kirim info singkatnya?`
+        : "",
   };
 });
 
@@ -81,7 +87,7 @@ let templates: Template[] = [
   { id: 1, name: "Sapaan pertama", body: "Halo Kak {nama}, perkenalkan saya dari Siap Digital. Kami bantu {kategori} punya sistem absensi & pembayaran online. Boleh saya kirim info singkatnya?" },
   { id: 2, name: "Tawaran demo", body: "Selamat siang Kak {nama}, boleh minta waktu 10 menit untuk demo sistemnya?" },
 ];
-let autosend: AutoSendConfig = { enabled: false, numbers: [{ Server: "vps1", Session: "nomor1" }], interval_minutes: 60, start_hour: 8, end_hour: 20 };
+let autosend: AutoSendConfig = { enabled: false, numbers: [{ Server: "vps1", Session: "nomor1" }], interval_minutes: 60, interval_max_minutes: 90, start_hour: 8, end_hour: 20 };
 const autoEvents: AutoEvent[] = [
   { at: new Date(Date.now() - 50 * 60_000).toISOString(), server: "vps1", session: "nomor1", lead_id: 3, name: "Bimbel Cahaya", phone: "6281234567892", ok: true, message: "terkirim" },
   { at: new Date(Date.now() - 110 * 60_000).toISOString(), server: "vps1", session: "nomor1", lead_id: 9, phone: "6281234567899", ok: false, message: "dilewati: nomor 6281234567899 tidak terdaftar di WhatsApp" },
@@ -101,8 +107,8 @@ const mockStatus = (): AutoSendStatus => {
 
 // Ringkasan contoh: corong diambil dari data leads di atas supaya cocok dengan
 // halaman Leads; tren dibuat dari rumus tetap (bukan acak) agar tampilan stabil.
-const mockStats = (dayStr: string, days: number) => {
-  const count = (s: Status) => leads.filter((l) => l.status === s).length;
+const mockStats = (dayStr: string, days: number, session: string) => {
+  const count = (st: Status) => leads.filter((l) => l.status === st).length;
   const deal = count("deal");
   const minat = count("minat") + deal;
   const membalas = count("membalas") + count("tidak_minat") + minat;
@@ -111,51 +117,105 @@ const mockStats = (dayStr: string, days: number) => {
     const x = Math.sin(n * 12.9898) * 43758.5453;
     return x - Math.floor(x);
   };
+  // Disaring ke satu nomor: angkanya kira-kira sebagian dari keseluruhan.
+  const share = session ? 1 / Math.max(autosend.numbers.length, 1) : 1;
   const series = Array.from({ length: days }, (_, i) => {
     const d = new Date(dayStr + "T00:00:00Z");
     d.setUTCDate(d.getUTCDate() - (days - 1 - i));
     const iso = d.toISOString().slice(0, 10);
     const weekend = d.getUTCDay() === 0 || d.getUTCDay() === 6;
-    const sent = weekend ? 2 + Math.floor(seed(i) * 4) : 6 + Math.floor(seed(i) * 8);
+    const sent = Math.round((weekend ? 2 + Math.floor(seed(i) * 4) : 6 + Math.floor(seed(i) * 8)) * share);
+    const replies = Math.round(sent * (0.1 + seed(i + 100) * 0.25));
     return {
       day: iso,
       sent,
-      failed: seed(i + 7) > 0.72 ? 1 + Math.floor(seed(i + 13) * 2) : 0,
-      replies: Math.round(sent * (0.1 + seed(i + 100) * 0.25)),
+      failed: seed(i + 7) > 0.72 ? Math.round((1 + Math.floor(seed(i + 13) * 2)) * share) : 0,
+      replies,
+      // Satu leads bisa mengirim beberapa pesan, jadi selalu <= replies.
+      repliers: replies > 1 ? Math.max(1, Math.round(replies * 0.7)) : replies,
     };
   });
-  const capacity = Math.round(((autosend.end_hour - autosend.start_hour) * 60) / Math.max(autosend.interval_minutes, 1)) * autosend.numbers.length;
+  const capacity =
+    Math.round(((autosend.end_hour - autosend.start_hour) * 60) / Math.max(autosend.interval_minutes, 1)) *
+    (session ? 1 : autosend.numbers.length);
   const last = series[series.length - 1];
   if (capacity > 0) last.sent = Math.min(last.sent, capacity);
+  const sum = (pick: (d: (typeof series)[number]) => number) => series.reduce((a, d) => a + pick(d), 0);
+  const allNumbers = autosend.numbers.map((n, i) => ({
+    server: n.Server,
+    session: n.Session,
+    sent: Math.max(0, Math.round(last.sent / Math.max(autosend.numbers.length, 1)) - i),
+    failed: i === 0 ? last.failed : 0,
+    replies: Math.max(0, last.replies - i),
+    repliers: Math.max(0, Math.round((last.replies - i) * 0.7)),
+    last_sent: autoEvents[0].at,
+    last_error: i === 0 && last.failed ? "dilewati: nomor 6281234567899 tidak terdaftar di WhatsApp" : "",
+  }));
   return {
     day: dayStr,
     now: new Date().toISOString(),
     days,
+    session,
     today: {
-      sent_auto: last.sent, failed_auto: last.failed, sent_manual: 2, replies: last.replies,
-      new_leads: 0, minat: 1, deal: 0, tidak_minat: 1,
+      sent_auto: last.sent,
+      failed_auto: last.failed,
+      sent_manual: session ? 1 : 2,
+      replies: last.replies,
+      repliers: last.repliers,
+      new_leads: 0,
+      minat: 1,
+      deal: 0,
+      tidak_minat: 1,
     },
-    numbers: autosend.numbers.map((n, i) => ({
-      server: n.Server, session: n.Session,
-      sent: Math.max(0, Math.round(last.sent / Math.max(autosend.numbers.length, 1)) - i),
-      failed: i === 0 ? last.failed : 0,
-      last_sent: autoEvents[0].at,
-      last_error: i === 0 && last.failed ? "dilewati: nomor 6281234567899 tidak terdaftar di WhatsApp" : "",
-    })),
+    totals: {
+      sent: sum((d) => d.sent),
+      failed: sum((d) => d.failed),
+      replies: sum((d) => d.replies),
+      // Unik sepanjang rentang, jadi lebih kecil dari jumlah angka harian.
+      repliers: Math.max(1, Math.round(sum((d) => d.repliers) * 0.8)),
+    },
+    // Tabel per nomor memang tidak ikut disaring: dipakai membandingkan nomor.
+    numbers: allNumbers,
     series,
     funnel: {
-      total: leads.length, dichat: count("sudah_dichat") + membalas, membalas, minat, deal,
+      total: leads.length,
+      dichat: count("sudah_dichat") + membalas,
+      membalas,
+      minat,
+      deal,
       tidak_minat: count("tidak_minat"),
-      status: Object.fromEntries(STATUSES.map((s) => [s.value, count(s.value)])),
+      status: Object.fromEntries(STATUSES.map((st) => [st.value, count(st.value)])),
     },
     failures: autoEvents
       .filter((e) => !e.ok)
-      .map((e) => ({ at: e.at, source: "auto", ok: false, lead_id: e.lead_id, name: e.name, phone: e.phone, server: e.server, session: e.session, detail: e.message })),
+      .map((e) => ({
+        at: e.at,
+        source: "auto",
+        ok: false,
+        lead_id: e.lead_id,
+        name: e.name,
+        phone: e.phone,
+        server: e.server,
+        session: e.session,
+        detail: e.message,
+      })),
     queued: mockQueued(),
     autosend_active: mockStatus().active,
     autosend_enabled: autosend.enabled,
     capacity_per_day: capacity,
   };
+};
+
+/** Sasaran isi pesan: selalu calon leads, plus filter nomor, label, status WA. */
+const matchCandidate = (
+  l: Lead,
+  f: { server?: string; session?: string; only_empty?: boolean; label?: string; wa_check?: string },
+) => {
+  if (!queueable(l) || (f.only_empty && l.draft)) return false;
+  if (f.session === "-" ? l.wa_session : f.session && l.wa_session !== f.session) return false;
+  if (f.label && (f.label === "-" ? l.category : l.category.toLowerCase() !== f.label.toLowerCase())) return false;
+  if (f.wa_check && (f.wa_check === "none" ? l.wa_check : l.wa_check !== f.wa_check)) return false;
+  return true;
 };
 
 const wait = <T,>(v: T, ms = 150) => new Promise<T>((r) => setTimeout(() => r(structuredClone(v)), ms));
@@ -172,7 +232,7 @@ export const mockApi: Api = {
     loggedIn = false;
   },
   Accounts: () => wait(accounts, 400),
-  Leads: (status, q, server, session, waCheck, label) =>
+  Leads: (status, q, server, session, waCheck, label, hasDraft) =>
     wait(
       leads.filter(
         (l) =>
@@ -180,6 +240,7 @@ export const mockApi: Api = {
           (!status || l.status === status) &&
           (!waCheck || (waCheck === "none" ? !l.wa_check : l.wa_check === waCheck)) &&
           (!label || (label === "-" ? !l.category : l.category.toLowerCase() === label.toLowerCase())) &&
+          (!hasDraft || (hasDraft === "true" ? !!l.draft : !l.draft)) &&
           (!q || l.name.toLowerCase().includes(q.toLowerCase()) || l.phone.includes(q)),
       ),
     ),
@@ -305,18 +366,31 @@ export const mockApi: Api = {
     if (!body?.trim()) throw "pilih template atau isi teks pesan";
     let updated = 0;
     leads = leads.map((l) => {
-      if (!queueable(l) || (input.lead_ids?.length && !input.lead_ids.includes(l.id)) || (input.only_empty && l.draft)) return l;
-      if (input.session === "-" ? l.wa_session : input.session && l.wa_session !== input.session) return l;
-      if (input.label && (input.label === "-" ? l.category : l.category.toLowerCase() !== input.label.toLowerCase())) return l;
+      if (!matchCandidate(l, input) || (input.lead_ids?.length && !input.lead_ids.includes(l.id))) return l;
       updated++;
       return { ...l, draft: renderTemplate(body, l), auto_error: "" };
     });
     return wait({ updated }, 400);
   },
-  Stats: (day, days) => wait(mockStats(day || today, days > 0 ? days : 14)),
+  Candidates: async (f) => wait(leads.filter((l) => matchCandidate(l, f)), 250),
+  AssignLeads: async (input) => {
+    if (!input.server !== !input.session) throw "server dan sesi nomor WA harus diisi bersamaan (atau dikosongkan bersamaan)";
+    let updated = 0;
+    leads = leads.map((l) => {
+      // Leads yang sudah ada percakapannya tidak dipindah: nomor pemegangnya
+      // catatan siapa yang benar-benar mengirim.
+      if (!input.lead_ids.includes(l.id) || l.last_inbound_at || l.last_outbound_at) return l;
+      updated++;
+      return { ...l, wa_server: input.server, wa_session: input.session };
+    });
+    return wait({ updated }, 350);
+  },
+  Stats: (day, days, _server, session) => wait(mockStats(day || today, days > 0 ? days : 14, session)),
   AutoSendStatus: () => wait(mockStatus()),
   SetAutoSend: async (cfg) => {
     if (cfg.interval_minutes < 60) throw "jeda per nomor minimal 60 menit";
+    if (cfg.interval_max_minutes && cfg.interval_max_minutes < cfg.interval_minutes) throw "jeda maksimal tidak boleh lebih kecil dari jeda minimal";
+    if (cfg.interval_max_minutes > 1440) throw "jeda maksimal paling lama 1440 menit (24 jam)";
     if (cfg.start_hour >= cfg.end_hour) throw "jam aktif tidak valid (mulai harus lebih kecil dari selesai, 0-24)";
     if (cfg.enabled && !cfg.numbers.length) throw "pilih minimal satu nomor pengirim sebelum menyalakan auto kirim";
     autosend = structuredClone(cfg);

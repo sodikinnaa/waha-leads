@@ -197,9 +197,10 @@ func (a *App) Accounts() ([]Account, error) {
 	return out, a.call(http.MethodGet, "/api/accounts", nil, &out)
 }
 
-func (a *App) Leads(status, q, server, session, waCheck, label string) ([]Lead, error) {
+func (a *App) Leads(status, q, server, session, waCheck, label, hasDraft string) ([]Lead, error) {
 	v := url.Values{}
-	for k, val := range map[string]string{"status": status, "q": q, "server": server, "session": session, "wa_check": waCheck, "label": label} {
+	for k, val := range map[string]string{"status": status, "q": q, "server": server, "session": session,
+		"wa_check": waCheck, "label": label, "has_draft": hasDraft} {
 		if val != "" {
 			v.Set(k, val)
 		}
@@ -382,19 +383,47 @@ func (a *App) ApplyDrafts(input map[string]any) (any, error) {
 	return out, a.call(http.MethodPost, "/api/leads/drafts", input, &out)
 }
 
+// AssignLeads: pindahkan banyak leads ke satu nomor WA sekaligus.
+func (a *App) AssignLeads(input map[string]any) (any, error) {
+	var out any
+	return out, a.call(http.MethodPost, "/api/leads/assign", input, &out)
+}
+
+// Candidates: calon leads yang cocok dengan filter, untuk ditinjau & dipilih.
+func (a *App) Candidates(filter map[string]any) (any, error) {
+	q := url.Values{}
+	for _, k := range []string{"server", "session", "label", "wa_check"} {
+		if v, ok := filter[k].(string); ok && v != "" {
+			q.Set(k, v)
+		}
+	}
+	if v, ok := filter["only_empty"].(bool); ok && v {
+		q.Set("only_empty", "true")
+	}
+	var out any
+	return out, a.call(http.MethodGet, "/api/leads/candidates?"+q.Encode(), nil, &out)
+}
+
 func (a *App) AutoSendStatus() (any, error) {
 	var out any
 	return out, a.call(http.MethodGet, "/api/autosend", nil, &out)
 }
 
-// Stats: ringkasan monitoring. day kosong = hari ini (WIB).
-func (a *App) Stats(day string, days int) (any, error) {
+// Stats: ringkasan monitoring. day kosong = hari ini (WIB),
+// session kosong = semua nomor WA.
+func (a *App) Stats(day string, days int, server, session string) (any, error) {
 	q := url.Values{}
 	if day != "" {
 		q.Set("day", day)
 	}
 	if days > 0 {
 		q.Set("days", strconv.Itoa(days))
+	}
+	if server != "" {
+		q.Set("server", server)
+	}
+	if session != "" {
+		q.Set("session", session)
 	}
 	path := "/api/stats"
 	if len(q) > 0 {

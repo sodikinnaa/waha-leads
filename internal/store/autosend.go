@@ -103,11 +103,39 @@ type DraftTarget struct {
 	OnlyEmpty bool
 	// Label: hanya leads berlabel ini ("-" = belum berlabel).
 	Label string
+	// WACheck: hanya leads dengan status cek nomor ini.
+	// "ok" terdaftar, "invalid" tidak terdaftar, "none" belum dicek.
+	WACheck string
+}
+
+// ErrWACheck: nilai status cek nomor tidak dikenal.
+var ErrWACheck = errors.New("status cek nomor harus ok, invalid, atau none")
+
+// waCheckCond menerjemahkan WACheck jadi potongan SQL.
+func (t DraftTarget) waCheckCond() (string, []any, error) {
+	switch c := strings.TrimSpace(t.WACheck); c {
+	case "":
+		return "", nil, nil
+	case "none":
+		return "wa_check = ''", nil, nil
+	case "ok", "invalid":
+		return "wa_check = ?", []any{c}, nil
+	default:
+		return "", nil, ErrWACheck
+	}
 }
 
 // QueueCandidates: leads yang akan diisi draft (dengan data untuk isian template).
 func (s *Store) QueueCandidates(ctx context.Context, t DraftTarget) ([]Lead, error) {
 	where, args := t.Account.where([]string{queueable}, nil)
+	cond, cargs, err := t.waCheckCond()
+	if err != nil {
+		return nil, err
+	}
+	if cond != "" {
+		where = append(where, cond)
+		args = append(args, cargs...)
+	}
 	switch l := strings.TrimSpace(t.Label); l {
 	case "":
 	case "-":
@@ -248,4 +276,32 @@ func (s *Store) CountUnchecked(ctx context.Context) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM leads WHERE wa_check = ''`).Scan(&n)
 	return n, err
+}
+
+// AssignAccount memindahkan banyak leads ke satu nomor WA sekaligus; acc
+// kosong melepaskan kepemilikannya supaya rotator bebas memilih nomor.
+//
+// Hanya leads yang belum pernah berkirim pesan yang dipindah. Untuk leads yang
+// sudah ada percakapannya, nomor pemegang adalah catatan siapa yang benar-benar
+// mengirim, bukan pilihan: menimpanya akan membuat riwayat pesan dan kolom
+// nomor saling bertentangan. Mengembalikan jumlah yang benar-benar berubah.
+func (s *Store) AssignAccount(ctx context.Context, ids []int64, acc Account) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	if (acc.Server == "") != (acc.Session == "") {
+		return 0, errors.New("server dan sesi nomor WA harus diisi bersamaan (atau dikosongkan bersamaan)")
+	}
+	ph := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := []any{acc.Server, acc.Session, time.Now().Unix()}
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE leads SET wa_server = ?, wa_session = ?, updated_at = ?
+		WHERE id IN (`+ph+`) AND last_inbound_at = 0 AND last_outbound_at = 0`, args...)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
 }

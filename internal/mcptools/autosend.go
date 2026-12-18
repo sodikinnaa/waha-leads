@@ -123,8 +123,15 @@ func registerAutoSendDaily(s *server.MCPServer, a *app.App) {
 		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithString("day", mcp.Description("Tanggal WIB, format YYYY-MM-DD. Default hari ini.")),
 		mcp.WithNumber("days", mcp.Description("Panjang tren dalam hari, 1-90. Default 14.")),
+		mcp.WithString("session", mcp.Description("Batasi ke satu nomor WhatsApp (nama sesi). Kosong = semua nomor. "+
+			"Tabel per nomor tetap menampilkan semua nomor supaya bisa dibandingkan.")),
+		mcp.WithString("server", mcp.Description("Server WAHA dari sesi itu, kalau nama sesinya dipakai di lebih dari satu server.")),
 	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		st, err := a.Stats(ctx, strings.TrimSpace(req.GetString("day", "")), req.GetInt("days", 14))
+		st, err := a.Stats(ctx, strings.TrimSpace(req.GetString("day", "")), req.GetInt("days", 14),
+			store.StatsFilter{
+				Server:  strings.TrimSpace(req.GetString("server", "")),
+				Session: strings.TrimSpace(req.GetString("session", "")),
+			})
 		if err != nil {
 			return errResult(err)
 		}

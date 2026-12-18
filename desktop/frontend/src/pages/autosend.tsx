@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { Input, Label, NativeSelect } from "@/components/ui/input";
 import { accountLabel, useAccounts } from "@/lib/accounts";
-import { api, type AutoSendConfig, type AutoSendStatus, type CheckReport, type Template } from "@/lib/api";
+import { WA_CHECKS, api, type AutoSendConfig, type AutoSendStatus, type CheckReport, type Lead, type Template } from "@/lib/api";
 import { LabelFilterSelect, useLabels } from "@/lib/labels";
 import { useGuard } from "@/lib/session";
 import { formatPhone } from "@/lib/utils";
@@ -75,7 +75,10 @@ export function AutoSendPage() {
     });
   };
   const dirty = JSON.stringify(cfg) !== JSON.stringify(st.config);
-  const perHour = cfg.numbers.length * (60 / Math.max(cfg.interval_minutes, 60));
+  // Jeda diacak dalam rentang, jadi perkiraannya pakai jeda rata-rata.
+  const gapMin = Math.max(cfg.interval_minutes, 60);
+  const gapMax = cfg.interval_max_minutes > gapMin ? cfg.interval_max_minutes : gapMin;
+  const perHour = cfg.numbers.length * (60 / ((gapMin + gapMax) / 2));
 
   return (
     <div className="flex h-full min-w-0 flex-col">
@@ -116,15 +119,25 @@ export function AutoSendPage() {
                   </label>
                 ))}
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-4 gap-2">
               <div>
-                <Label htmlFor="as-int">Jeda per nomor (menit)</Label>
+                <Label htmlFor="as-int">Jeda min (menit)</Label>
                 <Input
                   id="as-int"
                   type="number"
                   min={60}
                   value={cfg.interval_minutes}
                   onChange={(e) => setCfg({ ...cfg, interval_minutes: Number(e.target.value) })}
+                />
+              </div>
+              <div>
+                <Label htmlFor="as-intmax">Jeda maks (menit)</Label>
+                <Input
+                  id="as-intmax"
+                  type="number"
+                  min={0}
+                  value={cfg.interval_max_minutes}
+                  onChange={(e) => setCfg({ ...cfg, interval_max_minutes: Number(e.target.value) })}
                 />
               </div>
               <div>
@@ -139,6 +152,16 @@ export function AutoSendPage() {
             <p className="mt-2 text-sm text-ink-3">
               Perkiraan: ±{Number.isInteger(perHour) ? perHour : perHour.toFixed(1)} pesan/jam total ({cfg.numbers.length} nomor), ±
               {Math.round(perHour * Math.max(cfg.end_hour - cfg.start_hour, 0))} pesan/hari. Jeda minimal 60 menit demi keamanan nomor.
+            </p>
+            <p className="mt-1 text-sm text-ink-3">
+              {gapMax > gapMin ? (
+                <>
+                  Tiap kiriman memakai jeda acak antara {gapMin} dan {gapMax} menit, jadi jaraknya tidak selalu sama — pola yang presisi gampang dikenali
+                  sebagai bot.
+                </>
+              ) : (
+                <>Jeda maks sama dengan jeda min, jadi jaraknya selalu persis {gapMin} menit. Isi lebih besar supaya jaraknya beragam.</>
+              )}
             </p>
             <div className="mt-3 flex items-center gap-2">
               {st.config.enabled ? (
@@ -213,7 +236,7 @@ export function AutoSendPage() {
       <Dialog open={confirmOn} onOpenChange={setConfirmOn}>
         <DialogContent
           title="Nyalakan auto kirim?"
-          description={`Sistem akan mengirim ${st.queued} pesan antrian secara otomatis, tanpa konfirmasi per pesan, bergiliran dari ${cfg.numbers.length} nomor, satu pesan per nomor tiap ${cfg.interval_minutes} menit, jam ${cfg.start_hour}:00–${cfg.end_hour}:00 WIB. Pastikan isi pesan di leads sudah benar.`}
+          description={`Sistem akan mengirim ${st.queued} pesan antrian secara otomatis, tanpa konfirmasi per pesan, bergiliran dari ${cfg.numbers.length} nomor, satu pesan per nomor tiap ${gapMax > gapMin ? `${gapMin}-${gapMax}` : gapMin} menit, jam ${cfg.start_hour}:00–${cfg.end_hour}:00 WIB. Pastikan isi pesan di leads sudah benar.`}
         >
           <div className="mt-4 flex justify-end gap-2">
             <DialogClose asChild>
@@ -244,9 +267,14 @@ function DraftsCard({ onDone }: { onDone: () => void }) {
   const [holder, setHolder] = useState("");
   const [onlyEmpty, setOnlyEmpty] = useState(true);
   const [label, setLabel] = useState("");
+  const [waCheck, setWaCheck] = useState("");
   const { labels } = useLabels();
   const [result, setResult] = useState("");
   const [busy, setBusy] = useState(false);
+  // Daftar calon leads yang cocok dengan filter, untuk ditinjau & dipilih.
+  const [cands, setCands] = useState<Lead[] | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<Set<number>>(new Set());
 
   useEffect(() => {
     guard(api.Templates())
@@ -257,15 +285,41 @@ function DraftsCard({ onDone }: { onDone: () => void }) {
       .catch(() => {});
   }, [guard]);
 
-  async function apply() {
+  const i = holder.indexOf("/");
+  const filter = {
+    server: i > 0 ? holder.slice(0, i) : "",
+    session: i > 0 ? holder.slice(i + 1) : holder,
+    only_empty: onlyEmpty,
+    label,
+    wa_check: waCheck,
+  };
+  const fkey = JSON.stringify(filter);
+
+  // Muat ulang tiap filter berubah, supaya jumlahnya selalu jujur.
+  useEffect(() => {
+    let batal = false;
+    setCands(null);
+    setPicked(new Set());
+    guard(api.Candidates(JSON.parse(fkey)))
+      .then((l) => !batal && setCands(l ?? []))
+      .catch(() => !batal && setCands([]));
+    return () => {
+      batal = true;
+    };
+  }, [guard, fkey]);
+
+  async function apply(ids?: number[]) {
     setBusy(true);
     setResult("");
     try {
-      const i = holder.indexOf("/");
-      const r = await guard(
-        api.ApplyDrafts({ template_id: tid, only_empty: onlyEmpty, label, server: i > 0 ? holder.slice(0, i) : "", session: i > 0 ? holder.slice(i + 1) : holder }),
-      );
+      const r = await guard(api.ApplyDrafts({ ...JSON.parse(fkey), template_id: tid, lead_ids: ids }));
       setResult(`Pesan diisi ke ${r.updated} calon leads.`);
+      setPicking(false);
+      setPicked(new Set());
+      setCands(null);
+      guard(api.Candidates(JSON.parse(fkey)))
+        .then((l) => setCands(l ?? []))
+        .catch(() => setCands([]));
       onDone();
     } catch (e) {
       setResult(String(e));
@@ -273,6 +327,15 @@ function DraftsCard({ onDone }: { onDone: () => void }) {
       setBusy(false);
     }
   }
+
+  const n = cands?.length ?? 0;
+  const allPicked = n > 0 && picked.size === n;
+  const toggle = (id: number) =>
+    setPicked((p) => {
+      const next = new Set(p);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
 
   return (
     <Card title="Isi pesan ke calon leads" desc="Mengisi pesan dari template ke leads berstatus Belum dichat yang belum pernah dikirimi. Bisa diubah per leads di panel leads.">
@@ -303,21 +366,89 @@ function DraftsCard({ onDone }: { onDone: () => void }) {
                 ))}
               </NativeSelect>
             </div>
-          </div>
-          <div className="mt-2">
-            <Label htmlFor="dr-label">Label</Label>
-            <LabelFilterSelect className="w-full" labels={labels} value={label} onChange={setLabel} allLabel="Semua label" />
+            <div>
+              <Label htmlFor="dr-label">Kategori (label)</Label>
+              <LabelFilterSelect className="w-full" labels={labels} value={label} onChange={setLabel} allLabel="Semua kategori" />
+            </div>
+            <div>
+              <Label htmlFor="dr-wa">Status nomor WA</Label>
+              <NativeSelect id="dr-wa" value={waCheck} onChange={(e) => setWaCheck(e.target.value)}>
+                {WA_CHECKS.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
           </div>
           <label className="mt-2 flex items-center gap-2 text-sm">
             <input type="checkbox" checked={onlyEmpty} onChange={(e) => setOnlyEmpty(e.target.checked)} />
             Jangan timpa leads yang sudah punya pesan
           </label>
-          <div className="mt-3 flex items-center gap-2">
-            <Button variant="primary" disabled={busy || !tid} onClick={apply}>
-              {busy ? "Mengisi…" : "Isi pesan"}
+
+          <p className="mt-2 text-sm text-ink-2">
+            {cands === null ? "Menghitung calon leads…" : <><span className="tabular font-medium text-ink">{n}</span> calon leads cocok dengan filter ini.</>}
+          </p>
+
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button variant="primary" disabled={busy || !tid || n === 0} onClick={() => apply()}>
+              {busy ? "Mengisi…" : `Isi pesan ke semua (${n})`}
+            </Button>
+            <Button disabled={busy || !tid || n === 0} onClick={() => setPicking(true)}>
+              Pilih sendiri…
             </Button>
             {result && <span className="text-sm text-ink-2">{result}</span>}
           </div>
+
+          <Dialog open={picking} onOpenChange={setPicking}>
+            <DialogContent title="Pilih calon leads" description="Hanya yang dicentang yang akan diisi pesan.">
+              <div className="mt-3 flex items-center gap-3 border-b border-line pb-2">
+                <label className="flex items-center gap-2 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={allPicked}
+                    ref={(el) => {
+                      if (el) el.indeterminate = picked.size > 0 && !allPicked;
+                    }}
+                    onChange={() => setPicked(allPicked ? new Set() : new Set((cands ?? []).map((l) => l.id)))}
+                  />
+                  Pilih semua
+                </label>
+                <span className="tabular ml-auto text-ink-3">
+                  {picked.size} dari {n} dipilih
+                </span>
+              </div>
+              <div className="max-h-[320px] overflow-auto">
+                <table className="w-full text-left">
+                  <tbody>
+                    {(cands ?? []).map((l) => (
+                      <tr key={l.id} className="border-b border-line last:border-b-0">
+                        <td className="py-1 pr-2 align-top">
+                          <input type="checkbox" checked={picked.has(l.id)} onChange={() => toggle(l.id)} />
+                        </td>
+                        <td className="w-full py-1">
+                          <label className="flex cursor-pointer flex-wrap items-baseline gap-x-2">
+                            <span className="font-medium">{l.name || formatPhone(l.phone)}</span>
+                            {l.name && <span className="tabular text-ink-3">{formatPhone(l.phone)}</span>}
+                            {l.category && <span className="text-ink-3">· {l.category}</span>}
+                            {l.draft && <span className="text-ink-3">· sudah punya pesan</span>}
+                          </label>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="mt-4 flex justify-end gap-2">
+                <DialogClose asChild>
+                  <Button>Batal</Button>
+                </DialogClose>
+                <Button variant="primary" disabled={busy || picked.size === 0} onClick={() => apply([...picked])}>
+                  {busy ? "Mengisi…" : `Isi pesan ke ${picked.size} terpilih`}
+                </Button>
+              </div>
+            </DialogContent>
+          </Dialog>
         </>
       )}
     </Card>

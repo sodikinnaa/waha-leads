@@ -86,7 +86,7 @@ export const webApi: Api = {
     sessionStorage.removeItem(TOKEN_KEY);
   },
   Accounts: () => request("GET", "/api/accounts"),
-  Leads(status, q, server, session, waCheck, label) {
+  Leads(status, q, server, session, waCheck, label, hasDraft) {
     const v = new URLSearchParams();
     if (status) v.set("status", status);
     if (q) v.set("q", q);
@@ -94,6 +94,7 @@ export const webApi: Api = {
     if (session) v.set("session", session);
     if (waCheck) v.set("wa_check", waCheck);
     if (label) v.set("label", label);
+    if (hasDraft) v.set("has_draft", hasDraft);
     return request("GET", "/api/leads?" + v.toString());
   },
   Counts: () => request("GET", "/api/leads/counts"),
@@ -129,7 +130,15 @@ export const webApi: Api = {
   SaveTemplate: (t) => (t.id ? request("PUT", `/api/templates/${t.id}`, t) : request("POST", "/api/templates", t)),
   DeleteTemplate: (id) => request("DELETE", `/api/templates/${id}`),
   ApplyDrafts: (input) => request("POST", "/api/leads/drafts", input),
-  Stats: (day, days) => request("GET", `/api/stats?day=${enc(day)}&days=${days}`),
+  AssignLeads: (input) => request("POST", "/api/leads/assign", input),
+  Candidates: (f) =>
+    request(
+      "GET",
+      `/api/leads/candidates?server=${enc(f.server ?? "")}&session=${enc(f.session ?? "")}` +
+        `&label=${enc(f.label ?? "")}&wa_check=${enc(f.wa_check ?? "")}&only_empty=${f.only_empty ? "true" : "false"}`,
+    ),
+  Stats: (day, days, server, session) =>
+    request("GET", `/api/stats?day=${enc(day)}&days=${days}&server=${enc(server)}&session=${enc(session)}`),
   AutoSendStatus: () => request("GET", "/api/autosend"),
   SetAutoSend: (cfg) => request("PUT", "/api/autosend", cfg),
   CheckNumbers: (input) => request("POST", "/api/numbers/check", input),
