@@ -1,6 +1,6 @@
 // Data contoh untuk mengerjakan tampilan di browser. Semua nama dan nomor fiktif.
 import { STATUSES, queueable, renderTemplate } from "./api";
-import type { Account, Api, AutoEvent, AutoSendConfig, AutoSendNumber, AutoSendStatus, Lead, LeadPatch, Message, NumberCheck, NumberPlan, ServerInfo, Status, Template } from "./api";
+import type { Account, Api, InboxChat, InboxMessage, AutoEvent, AutoSendConfig, AutoSendNumber, AutoSendStatus, Lead, LeadPatch, Message, NumberCheck, NumberPlan, ServerInfo, Status, Template } from "./api";
 
 const now = Math.floor(Date.now() / 1000);
 const H = 3600;
@@ -75,7 +75,7 @@ const messages: Record<number, Message[]> = {
 
 let accounts: Account[] = [
   { server: "vps1", session: "nomor1", status: "WORKING", phone: "6281200000001", push_name: "Siap Digital", error: "", webhook: "on" },
-  { server: "vps1", session: "nomor2", status: "WORKING", phone: "6281200000002", push_name: "Siap Digital CS", error: "", webhook: "off" },
+  { server: "vps1", session: "nomor2", status: "WORKING", phone: "6281200000002", push_name: "Siap Digital CS", error: "", webhook: "on" },
   { server: "vps1", session: "nomor3", status: "SCAN_QR_CODE", phone: "", push_name: "", error: "", webhook: "outdated" },
 ];
 
@@ -244,6 +244,66 @@ const matchCandidate = (
   return true;
 };
 
+// ---- Halaman Chat (contoh) ----
+const inboxMsgs: Record<string, InboxMessage[]> = {};
+let pendingText = "";
+const roomKey = (session: string, chat: string) => session + "|" + chat;
+const strangers: { session: string; chat_id: string; name: string; body: string; ago: number; me: boolean }[] = [
+  { session: "nomor1", chat_id: "6281399990001@c.us", name: "Pak Hendra", body: "Mas, jadi ketemu besok jam 10?", ago: 1, me: false },
+  { session: "nomor2", chat_id: "212233445566@lid", name: "", body: "Terima kasih infonya kak 🙏", ago: 30, me: false },
+  { session: "nomor2", chat_id: "6281399990002@c.us", name: "Bu Rina (orang tua)", body: "Oke kak, nanti saya kabari", ago: 54, me: true },
+];
+function mockRoom(session: string, chat: string): InboxMessage[] {
+  const k = roomKey(session, chat);
+  if (inboxMsgs[k]) return inboxMsgs[k];
+  const lead = leads.find((l) => l.phone + "@c.us" === chat);
+  let list: InboxMessage[] = [];
+  if (lead && messages[lead.id]) {
+    list = messages[lead.id].map((m, i) => ({ id: `m${lead.id}-${i}`, from_me: m.from_me, body: m.body, ts: m.ts, has_media: false }));
+  } else if (lead) {
+    if (lead.last_outbound_at)
+      list.push({ id: `o${lead.id}`, from_me: true, ts: lead.last_outbound_at, has_media: false,
+        body: `Halo kak, mohon maaf mengganggu waktunya. Tadi saya lihat ${lead.name} di Google Maps. Boleh tanya sedikit kak?` });
+    if (lead.last_inbound_at)
+      list.push({ id: `i${lead.id}`, from_me: false, ts: lead.last_inbound_at, has_media: false, body: "Iya kak, boleh. Ada apa ya?" });
+    list.sort((a, b) => a.ts - b.ts);
+  } else {
+    const st = strangers.find((x) => x.chat_id === chat);
+    if (st) {
+      list = [
+        { id: `s1-${chat}`, from_me: !st.me, ts: now - (st.ago + 2) * H, has_media: false, body: "Siang, ini dengan siapa ya?" },
+        { id: `s2-${chat}`, from_me: false, ts: now - (st.ago + 1) * H, has_media: true, body: "" },
+        { id: `s3-${chat}`, from_me: st.me, ts: now - st.ago * H, has_media: false, body: st.body },
+      ];
+    }
+  }
+  inboxMsgs[k] = list;
+  return list;
+}
+function mockChats(server: string, session: string): InboxChat[] {
+  const inboxSessions = accounts.filter((a) => a.webhook === "on" && (!session || a.session === session)).map((a) => a.session);
+  const out: InboxChat[] = [];
+  for (const l of leads) {
+    if (!inboxSessions.includes(l.wa_session) || (!l.last_inbound_at && !l.last_outbound_at)) continue;
+    const chat_id = l.phone + "@c.us";
+    const room = mockRoom(l.wa_session, chat_id);
+    const last = room[room.length - 1];
+    if (!last) continue;
+    out.push({ server: l.wa_server || server || "vps1", session: l.wa_session, chat_id, name: l.name, phone: l.phone,
+      last_body: last.body, last_from_me: last.from_me, last_at: last.ts, last_media: last.has_media,
+      lead_id: l.id, lead_name: l.name, lead_status: l.status, lead_label: l.category });
+  }
+  for (const st of strangers) {
+    if (!inboxSessions.includes(st.session)) continue;
+    const room = mockRoom(st.session, st.chat_id);
+    const last = room[room.length - 1];
+    out.push({ server: "vps1", session: st.session, chat_id: st.chat_id, name: st.name,
+      phone: st.chat_id.endsWith("@c.us") ? st.chat_id.replace("@c.us", "") : "",
+      last_body: last.body, last_from_me: last.from_me, last_at: last.ts, last_media: last.has_media });
+  }
+  return out.sort((a, b) => b.last_at - a.last_at);
+}
+
 const wait = <T,>(v: T, ms = 150) => new Promise<T>((r) => setTimeout(() => r(structuredClone(v)), ms));
 let loggedIn = false;
 
@@ -361,18 +421,25 @@ export const mockApi: Api = {
   PrepareMessage: async (to, text, server, session) => {
     await wait(null, 400);
     if (!text.trim()) throw "isi pesan kosong";
-    const lead = leads.find((l) => l.phone === to);
+    const lead = leads.find((l) => l.phone === to.replace(/@.*/, ""));
     const s = session || lead?.wa_session;
     if (!s) throw "sebutkan session (nomor pengirim); lihat list_accounts. Leads ini belum dipegang nomor mana pun";
     const cold = !lead?.last_inbound_at;
+    pendingText = roomKey(s, to.includes("@") ? to : to + "@c.us") + "\n" + text;
     return {
-      confirm_code: "contoh123", server: server || lead?.wa_server || "vps1", session: s, to: to + "@c.us", text, cold,
+      confirm_code: "contoh123", server: server || lead?.wa_server || "vps1", session: s, to: to.includes("@") ? to : to + "@c.us", text, cold,
       expires_at: new Date(Date.now() + 600_000).toISOString(),
       note: cold ? "Kontak ini belum pernah membalas. Setelah terkirim, nomor ini harus menunggu 1h0m0s sebelum chat kontak baru lagi." : "Kontak ini sudah pernah membalas, jadi tidak kena jeda.",
     };
   },
   ConfirmMessage: async () => {
     await wait(null, 500);
+    if (pendingText) {
+      const i = pendingText.indexOf("\n");
+      const k = pendingText.slice(0, i);
+      inboxMsgs[k] = [...(inboxMsgs[k] ?? []), { id: "kirim-" + Date.now(), from_me: true, body: pendingText.slice(i + 1), ts: Math.floor(Date.now() / 1000), has_media: false }];
+      pendingText = "";
+    }
     return { sent: true, server: "vps1", session: "nomor1", to: "" };
   },
   Templates: () => wait(templates),
@@ -452,6 +519,16 @@ export const mockApi: Api = {
         { kind: "admin" as const, url: "https://leads.contoh.id/mcp/admin", token: "contoh-token-admin-fedcba9876543210", connector_url: "https://leads.contoh.id/mcp/admin/k/contoh-token-admin-fedcba9876543210" },
       ],
     }),
+  InboxAccounts: () => wait(accounts.filter((a) => a.webhook === "on" && !a.error)),
+  InboxChats: (server, session) => {
+    if (session && !accounts.some((a) => a.session === session && a.webhook === "on"))
+      return Promise.reject("nomor ini tidak tampil di Chat: webhook sistem ini belum dipasang di nomor tersebut");
+    return wait({ chats: mockChats(server, session), warnings: [] }, 300);
+  },
+  InboxMessages: (_server, session, chat) => {
+    const lead = leads.find((l) => l.phone + "@c.us" === chat) ?? null;
+    return wait({ messages: mockRoom(session, chat), lead }, 200);
+  },
 };
 
 export const mockLoggedIn = () => loggedIn;

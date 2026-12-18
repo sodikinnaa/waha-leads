@@ -210,6 +210,43 @@ export interface Message {
   ts: number;
 }
 
+/** Satu chat di halaman Chat (dari WAHA), ditandai kalau kontaknya leads. */
+export interface InboxChat {
+  server: string;
+  session: string;
+  chat_id: string;
+  name: string;
+  /** Nomor kontak; "" kalau tersembunyi (@lid yang tidak bisa dibaca). */
+  phone: string;
+  last_body: string;
+  last_from_me: boolean;
+  last_at: number;
+  last_media: boolean;
+  lead_id?: number;
+  lead_name?: string;
+  lead_status?: Status;
+  lead_label?: string;
+}
+
+export interface InboxMessage {
+  id: string;
+  from_me: boolean;
+  body: string;
+  ts: number;
+  has_media: boolean;
+}
+
+export interface InboxChats {
+  chats: InboxChat[];
+  /** Nomor yang gagal dibaca (sesi mati, WAHA lambat). */
+  warnings: string[];
+}
+
+export interface InboxRoom {
+  messages: InboxMessage[];
+  lead: Lead | null;
+}
+
 export interface LeadDetail {
   lead: Lead;
   messages: Message[];
@@ -430,6 +467,11 @@ export interface Api {
   AutoSendStatus(): Promise<AutoSendStatus>;
   SetAutoSend(cfg: AutoSendConfig): Promise<AutoSendStatus>;
   CheckNumbers(input: CheckInput): Promise<CheckReport>;
+  /** Nomor yang tampil di halaman Chat: webhook sistem ini terpasang. */
+  InboxAccounts(): Promise<Account[]>;
+  /** session "" = semua nomor Chat. */
+  InboxChats(server: string, session: string): Promise<InboxChats>;
+  InboxMessages(server: string, session: string, chat: string): Promise<InboxRoom>;
 }
 
 declare global {

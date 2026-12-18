@@ -5,6 +5,7 @@ import { SessionContext } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { AccountsPage } from "@/pages/accounts";
 import { AutoSendPage } from "@/pages/autosend";
+import { ChatPage } from "@/pages/chat";
 import { FollowupsPage } from "@/pages/followups";
 import { LeadsPage } from "@/pages/leads";
 import { LoginPage } from "@/pages/login";
@@ -13,7 +14,7 @@ import { ServersPage } from "@/pages/servers";
 import { StatsPage } from "@/pages/stats";
 import { TemplatesPage } from "@/pages/templates";
 
-type Page = "stats" | "followups" | "leads" | "templates" | "autosend" | "accounts" | "servers" | "mcp";
+type Page = "stats" | "chat" | "followups" | "leads" | "templates" | "autosend" | "accounts" | "servers" | "mcp";
 
 export default function App() {
   // Web: tetap masuk setelah refresh selama token di sessionStorage masih ada.
@@ -62,6 +63,7 @@ export default function App() {
 
   const nav: { id: Page; label: string; badge?: number | null }[] = [
     { id: "stats", label: "Ringkasan" },
+    { id: "chat", label: "Chat" },
     { id: "followups", label: "Follow up hari ini", badge: followCount },
     { id: "leads", label: "Leads" },
     { id: "templates", label: "Template pesan" },
@@ -112,6 +114,7 @@ export default function App() {
         </aside>
         <main className="min-w-0 flex-1 bg-surface">
           {page === "stats" && <StatsPage />}
+          {page === "chat" && <ChatPage onGoAccounts={() => setPage("accounts")} />}
           {page === "followups" && <FollowupsPage onCount={setFollowCount} />}
           {page === "leads" && <LeadsPage />}
           {page === "templates" && <TemplatesPage />}
