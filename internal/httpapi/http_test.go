@@ -1720,3 +1720,55 @@ func TestAssignLeadsMassal(t *testing.T) {
 		t.Fatal("server yang tidak ada harus ditolak")
 	}
 }
+
+// Pengaturan per nomor: tiap nomor boleh punya jeda dan jam sendiri, yang
+// tidak diisi ikut pengaturan umum, dan aturan validasinya sama.
+func TestAutoSendPengaturanPerNomor(t *testing.T) {
+	e := setup(t)
+	call := adminLogin(t, e)
+	jam := func(h int) *int { return &h }
+	put := func(nums []app.AutoSendNumber, out any) int {
+		return call("PUT", "/api/autosend", map[string]any{
+			"enabled": false, "numbers": nums,
+			"interval_minutes": 60, "interval_max_minutes": 90, "start_hour": 8, "end_hour": 20,
+		}, out)
+	}
+	var st app.AutoSendStatus
+	code := put([]app.AutoSendNumber{
+		{Account: store.Account{Session: "nomor1"}},
+		{Account: store.Account{Session: "nomor2"}, IntervalMinutes: 120, IntervalMaxMinutes: 180, StartHour: jam(10), EndHour: jam(22)},
+	}, &st)
+	if code != 200 || len(st.Number) != 2 {
+		t.Fatalf("simpan: %d, %d nomor", code, len(st.Number))
+	}
+	ikut, sendiri := st.Number[0].Plan, st.Number[1].Plan
+	if ikut.IntervalMinutes != 60 || ikut.StartHour != 8 || ikut.EndHour != 20 || ikut.Custom {
+		t.Fatalf("nomor1 harus ikut umum: %+v", ikut)
+	}
+	if sendiri.IntervalMinutes != 120 || sendiri.IntervalMaxMinutes != 180 || sendiri.StartHour != 10 || !sendiri.Custom {
+		t.Fatalf("nomor2 harus pakai pengaturannya sendiri: %+v", sendiri)
+	}
+
+	// Validasi berlaku per nomor, bukan cuma untuk pengaturan umum.
+	var errRes map[string]string
+	if code := put([]app.AutoSendNumber{{Account: store.Account{Session: "nomor1"}, IntervalMinutes: 30}}, &errRes); code != 400 {
+		t.Fatalf("jeda 30 menit per nomor harus 400, dapat %d", code)
+	}
+	if code := put([]app.AutoSendNumber{
+		{Account: store.Account{Session: "nomor1"}, IntervalMinutes: 180, IntervalMaxMinutes: 120},
+	}, &errRes); code != 400 {
+		t.Fatalf("maks lebih kecil dari min per nomor harus 400, dapat %d", code)
+	}
+	if code := put([]app.AutoSendNumber{
+		{Account: store.Account{Session: "nomor1"}, StartHour: jam(22), EndHour: jam(9)},
+	}, &errRes); code != 400 {
+		t.Fatalf("jam aktif terbalik per nomor harus 400, dapat %d", code)
+	}
+	// Hanya jam mulai yang diisi: selesainya diambil dari pengaturan umum.
+	if code := put([]app.AutoSendNumber{{Account: store.Account{Session: "nomor1"}, StartHour: jam(6)}}, &st); code != 200 {
+		t.Fatalf("jam mulai saja harus diterima, dapat %d", code)
+	}
+	if p := st.Number[0].Plan; p.StartHour != 6 || p.EndHour != 20 {
+		t.Fatalf("jam mulai sendiri, selesai ikut umum: %+v", p)
+	}
+}

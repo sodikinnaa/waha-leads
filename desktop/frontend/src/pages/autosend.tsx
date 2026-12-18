@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { Input, Label, NativeSelect } from "@/components/ui/input";
 import { accountLabel, useAccounts } from "@/lib/accounts";
-import { WA_CHECKS, api, type AutoSendConfig, type AutoSendStatus, type CheckReport, type Lead, type Template } from "@/lib/api";
+import { WA_CHECKS, api, type AutoSendConfig, type AutoSendNumber, type AutoSendStatus, type CheckReport, type Lead, type Template } from "@/lib/api";
 import { LabelFilterSelect, useLabels } from "@/lib/labels";
 import { useGuard } from "@/lib/session";
 import { formatPhone } from "@/lib/utils";
@@ -75,10 +75,50 @@ export function AutoSendPage() {
     });
   };
   const dirty = JSON.stringify(cfg) !== JSON.stringify(st.config);
-  // Jeda diacak dalam rentang, jadi perkiraannya pakai jeda rata-rata.
   const gapMin = Math.max(cfg.interval_minutes, 60);
   const gapMax = cfg.interval_max_minutes > gapMin ? cfg.interval_max_minutes : gapMin;
-  const perHour = cfg.numbers.length * (60 / ((gapMin + gapMax) / 2));
+  // Tiap nomor boleh punya jeda & jam sendiri, jadi perkiraannya dijumlahkan
+  // per nomor, bukan dikali jumlah nomor. Jeda diacak, jadi pakai rata-rata.
+  const planOf = (n: AutoSendNumber) => {
+    const lo = Math.max(n.interval_minutes || cfg.interval_minutes, 60);
+    let hi = n.interval_max_minutes || (n.interval_minutes ? 0 : cfg.interval_max_minutes);
+    if (hi < lo) hi = lo;
+    return {
+      lo,
+      hi,
+      start: n.start_hour ?? cfg.start_hour,
+      end: n.end_hour ?? cfg.end_hour,
+      custom: !!(n.interval_minutes || n.interval_max_minutes || n.start_hour != null || n.end_hour != null),
+    };
+  };
+  const perDay = cfg.numbers.reduce((sum, n) => {
+    const p = planOf(n);
+    return sum + Math.max(p.end - p.start, 0) * (60 / ((p.lo + p.hi) / 2));
+  }, 0);
+  const perHour = cfg.numbers.reduce((sum, n) => {
+    const p = planOf(n);
+    return sum + 60 / ((p.lo + p.hi) / 2);
+  }, 0);
+
+  // Ubah satu field override; kosong berarti kembali ikut pengaturan umum.
+  const setNum = (k: string, patch: Partial<AutoSendNumber>) =>
+    setCfg({ ...cfg, numbers: cfg.numbers.map((n) => (key(n.Server, n.Session) === k ? { ...n, ...patch } : n)) });
+  // Salin pengaturan satu nomor ke semua nomor terpilih lainnya.
+  const copyTo = (from: AutoSendNumber) =>
+    setCfg({
+      ...cfg,
+      numbers: cfg.numbers.map((n) =>
+        key(n.Server, n.Session) === key(from.Server, from.Session)
+          ? n
+          : {
+              ...n,
+              interval_minutes: from.interval_minutes,
+              interval_max_minutes: from.interval_max_minutes,
+              start_hour: from.start_hour,
+              end_hour: from.end_hour,
+            },
+      ),
+    });
 
   return (
     <div className="flex h-full min-w-0 flex-col">
@@ -94,7 +134,7 @@ export function AutoSendPage() {
         </Button>
       </header>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-        <div className="grid max-w-[1100px] gap-4 lg:grid-cols-2">
+        <div className="max-w-[1100px] space-y-4">
           <Card
             title="Pengaturan rotator"
             desc="Sistem mengirim pesan antrian bergiliran dari nomor yang dipilih. Tiap nomor paling cepat satu pesan per jeda, hanya di jam aktif (WIB)."
@@ -119,7 +159,9 @@ export function AutoSendPage() {
                   </label>
                 ))}
             </div>
-            <div className="grid grid-cols-4 gap-2">
+            <Label>Pengaturan umum</Label>
+            <p className="mb-1 text-sm text-ink-3">Dipakai nomor yang tidak mengatur sendiri di bawah.</p>
+            <div className="grid max-w-[620px] grid-cols-4 gap-2">
               <div>
                 <Label htmlFor="as-int">Jeda min (menit)</Label>
                 <Input
@@ -149,15 +191,79 @@ export function AutoSendPage() {
                 <Input id="as-end" type="number" min={1} max={24} value={cfg.end_hour} onChange={(e) => setCfg({ ...cfg, end_hour: Number(e.target.value) })} />
               </div>
             </div>
+            {cfg.numbers.length > 0 && (
+              <div className="mt-3">
+                <Label>Pengaturan per nomor</Label>
+                <p className="mb-1 text-sm text-ink-3">Kosongkan kolomnya untuk ikut pengaturan umum.</p>
+                <table className="w-full text-left">
+                  <thead className="text-sm text-ink-3">
+                    <tr>
+                      <th className="py-1 font-normal">Nomor</th>
+                      <th className="py-1 font-normal">Jeda min</th>
+                      <th className="py-1 font-normal">Jeda maks</th>
+                      <th className="py-1 font-normal">Mulai</th>
+                      <th className="py-1 font-normal">Selesai</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {cfg.numbers.map((n) => {
+                      const k = key(n.Server, n.Session);
+                      const p = planOf(n);
+                      const cell = (field: keyof AutoSendNumber, val: number | null | undefined, hint: number, min: number, max?: number) => (
+                        <td className="py-1 pr-2">
+                          <Input
+                            type="number"
+                            min={min}
+                            max={max}
+                            className="w-[72px]"
+                            aria-label={`${field} ${n.Session}`}
+                            value={val ?? ""}
+                            placeholder={String(hint)}
+                            onChange={(e) => setNum(k, { [field]: e.target.value === "" ? undefined : Number(e.target.value) })}
+                          />
+                        </td>
+                      );
+                      return (
+                        <tr key={k} className="border-t border-line align-top">
+                          <td className="min-w-0 py-1 pr-2">
+                            <div className="truncate">{accountLabel(accounts, n.Server, n.Session) || n.Session}</div>
+                            <div className="text-sm text-ink-3">
+                              {p.custom ? `${p.lo}${p.hi > p.lo ? `-${p.hi}` : ""} mnt · jam ${p.start}-${p.end}` : "ikut pengaturan umum"}
+                            </div>
+                          </td>
+                          {cell("interval_minutes", n.interval_minutes, gapMin, 60)}
+                          {cell("interval_max_minutes", n.interval_max_minutes, gapMax, 0)}
+                          {cell("start_hour", n.start_hour, cfg.start_hour, 0, 23)}
+                          {cell("end_hour", n.end_hour, cfg.end_hour, 1, 24)}
+                          <td className="py-1">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={cfg.numbers.length < 2}
+                              title="Salin jeda dan jam nomor ini ke semua nomor lain yang dipilih"
+                              onClick={() => copyTo(n)}
+                            >
+                              Salin ke lainnya
+                            </Button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
             <p className="mt-2 text-sm text-ink-3">
-              Perkiraan: ±{Number.isInteger(perHour) ? perHour : perHour.toFixed(1)} pesan/jam total ({cfg.numbers.length} nomor), ±
-              {Math.round(perHour * Math.max(cfg.end_hour - cfg.start_hour, 0))} pesan/hari. Jeda minimal 60 menit demi keamanan nomor.
+              Perkiraan: ±{perHour.toFixed(1)} pesan/jam total ({cfg.numbers.length} nomor), ±{Math.round(perDay)} pesan/hari, dihitung dari jeda dan
+              jam aktif tiap nomor. Jeda minimal 60 menit demi keamanan nomor.
             </p>
             <p className="mt-1 text-sm text-ink-3">
               {gapMax > gapMin ? (
                 <>
                   Tiap kiriman memakai jeda acak antara {gapMin} dan {gapMax} menit, jadi jaraknya tidak selalu sama — pola yang presisi gampang dikenali
-                  sebagai bot.
+                  sebagai bot. Nomor yang mengatur sendiri di bawah memakai rentangnya masing-masing.
                 </>
               ) : (
                 <>Jeda maks sama dengan jeda min, jadi jaraknya selalu persis {gapMin} menit. Isi lebih besar supaya jaraknya beragam.</>
@@ -189,17 +295,32 @@ export function AutoSendPage() {
               <table className="mt-4 w-full text-sm">
                 <thead className="text-left text-ink-3">
                   <tr>
-                    <th className="py-1 font-medium">Nomor</th>
-                    <th className="py-1 font-medium">Terakhir kirim</th>
+                    <th className="py-1 pr-4 font-medium">Nomor</th>
+                    <th className="py-1 pr-4 font-medium">Jeda &amp; jam</th>
+                    <th className="py-1 pr-4 font-medium">Terakhir kirim</th>
                     <th className="py-1 font-medium">Boleh kirim lagi</th>
                   </tr>
                 </thead>
                 <tbody>
                   {st.numbers.map((n) => (
                     <tr key={key(n.server, n.session)} className="border-t border-line">
-                      <td className="py-1">{accountLabel(accounts, n.server, n.session)}</td>
-                      <td className="py-1">{time(n.last_sent)}</td>
-                      <td className="py-1">{new Date(n.next_at) <= new Date(st.now) ? "sekarang" : time(n.next_at)}</td>
+                      <td className="py-1 pr-4">{accountLabel(accounts, n.server, n.session)}</td>
+                      <td className="py-1 pr-4 text-ink-2">
+                        {n.plan.interval_minutes}
+                        {n.plan.interval_max_minutes > n.plan.interval_minutes ? `-${n.plan.interval_max_minutes}` : ""} mnt · jam {n.plan.start_hour}-
+                        {n.plan.end_hour}
+                      </td>
+                      <td className="py-1 pr-4">{time(n.last_sent)}</td>
+                      <td className="py-1">
+                        {/* Di luar jam aktifnya sendiri, nomor ini diam walau jedanya sudah lewat. */}
+                        {!n.in_hours ? (
+                          <span className="text-ink-3">di luar jam aktif</span>
+                        ) : new Date(n.next_at) <= new Date(st.now) ? (
+                          "sekarang"
+                        ) : (
+                          time(n.next_at)
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -207,7 +328,7 @@ export function AutoSendPage() {
             )}
           </Card>
 
-          <div className="space-y-4">
+          <div className="grid gap-4 lg:grid-cols-2">
             <DraftsCard onDone={load} />
             <CheckCard />
           </div>
@@ -236,7 +357,7 @@ export function AutoSendPage() {
       <Dialog open={confirmOn} onOpenChange={setConfirmOn}>
         <DialogContent
           title="Nyalakan auto kirim?"
-          description={`Sistem akan mengirim ${st.queued} pesan antrian secara otomatis, tanpa konfirmasi per pesan, bergiliran dari ${cfg.numbers.length} nomor, satu pesan per nomor tiap ${gapMax > gapMin ? `${gapMin}-${gapMax}` : gapMin} menit, jam ${cfg.start_hour}:00–${cfg.end_hour}:00 WIB. Pastikan isi pesan di leads sudah benar.`}
+          description={`Sistem akan mengirim ${st.queued} pesan antrian secara otomatis, tanpa konfirmasi per pesan, bergiliran dari ${cfg.numbers.length} nomor, satu pesan per nomor tiap ${gapMax > gapMin ? `${gapMin}-${gapMax}` : gapMin} menit, jam aktif masing-masing (umum ${cfg.start_hour}:00–${cfg.end_hour}:00 WIB). Pastikan isi pesan di leads sudah benar.`}
         >
           <div className="mt-4 flex justify-end gap-2">
             <DialogClose asChild>

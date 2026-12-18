@@ -117,10 +117,32 @@ export interface CandidateFilter {
   wa_check?: string;
 }
 
+/** Satu nomor pengirim. Field yang kosong mengikuti pengaturan umum. */
+export interface AutoSendNumber {
+  Server: string;
+  Session: string;
+  interval_minutes?: number;
+  interval_max_minutes?: number;
+  start_hour?: number | null;
+  end_hour?: number | null;
+}
+
+/** Pengaturan efektif sebuah nomor setelah digabung dengan pengaturan umum. */
+export interface NumberPlan {
+  Server: string;
+  Session: string;
+  interval_minutes: number;
+  interval_max_minutes: number;
+  start_hour: number;
+  end_hour: number;
+  /** Nomor ini mengatur sendiri, tidak sekadar ikut pengaturan umum. */
+  custom: boolean;
+}
+
 export interface AutoSendConfig {
   enabled: boolean;
-  numbers: { Server: string; Session: string }[];
-  /** Jeda maks per nomor (menit). Lebih besar dari interval_minutes = jeda diacak. */
+  numbers: AutoSendNumber[];
+  /** Pengaturan umum, dipakai nomor yang tidak mengatur sendiri. */
   interval_max_minutes: number;
   interval_minutes: number;
   start_hour: number;
@@ -143,7 +165,7 @@ export interface AutoSendStatus {
   active: boolean;
   queued: number;
   now: string;
-  numbers: { server: string; session: string; last_sent?: string; next_at: string }[];
+  numbers: { server: string; session: string; plan: NumberPlan; in_hours: boolean; last_sent?: string; next_at: string }[];
   events: AutoEvent[];
 }
 
