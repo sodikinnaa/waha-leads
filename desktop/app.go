@@ -166,6 +166,8 @@ type Message struct {
 type LeadDetail struct {
 	Lead     Lead      `json:"lead"`
 	Messages []Message `json:"messages"`
+	// SyncError: alasan riwayat dari WAHA gagal ditarik ("" = berhasil).
+	SyncError string `json:"sync_error"`
 }
 
 type LeadPatch struct {

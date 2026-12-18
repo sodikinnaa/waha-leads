@@ -170,9 +170,11 @@ func Handler(a *app.App) http.Handler {
 		}
 		// Tarik riwayat dari WAHA dulu supaya chat keluar ikut tampil.
 		// Gagal (WAHA mati/lambat) tidak menghalangi panel terbuka.
-		sctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		syncErr := ""
+		sctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		if err := a.SyncLeadChat(sctx, l); err != nil {
 			slog.Warn("sinkron riwayat chat gagal", "lead", id, "error", err)
+			syncErr = err.Error()
 		}
 		cancel()
 		if nl, err := a.Store.GetLead(r.Context(), id); err == nil {
@@ -183,7 +185,7 @@ func Handler(a *app.App) http.Handler {
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"lead": l, "messages": msgs})
+		writeJSON(w, http.StatusOK, map[string]any{"lead": l, "messages": msgs, "sync_error": syncErr})
 	}))
 	mux.Handle("PATCH /api/leads/{id}", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
