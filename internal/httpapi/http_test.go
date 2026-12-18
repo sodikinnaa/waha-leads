@@ -943,6 +943,17 @@ func TestDashboardSend(t *testing.T) {
 	if len(e.waha.sent) != 1 || e.waha.sent[0]["text"] != "Halo kak" || e.waha.sent[0]["session"] != "nomor1" {
 		t.Fatalf("pesan ke WAHA salah: %v", e.waha.sent)
 	}
+	// Pesan keluar langsung masuk riwayat chat, tanpa menunggu webhook,
+	// dan tetap satu walau dibuka lewat panel leads (yang menyinkron WAHA).
+	var det struct {
+		Messages []store.Message `json:"messages"`
+	}
+	if code := call("GET", "/api/leads/"+strconv.FormatInt(a.ID, 10), nil, &det); code != 200 {
+		t.Fatalf("detail leads: %d", code)
+	}
+	if len(det.Messages) != 1 || !det.Messages[0].FromMe || det.Messages[0].Body != "Halo kak" {
+		t.Fatalf("riwayat chat keluar tidak tercatat: %+v", det.Messages)
+	}
 	if code := call("POST", "/api/messages/confirm", map[string]string{"confirm_code": prev.ConfirmCode}, &sent); code != 400 {
 		t.Fatalf("kode kedua kali harus 400, dapat %d", code)
 	}
