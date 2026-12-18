@@ -1,6 +1,6 @@
 // Data contoh untuk mengerjakan tampilan di browser. Semua nama dan nomor fiktif.
 import { STATUSES, queueable, renderTemplate } from "./api";
-import type { Account, Api, AutoEvent, AutoSendConfig, AutoSendStatus, Lead, LeadPatch, Message, NumberCheck, ServerInfo, Status, Template } from "./api";
+import type { Account, Api, AutoEvent, AutoSendConfig, AutoSendNumber, AutoSendStatus, Lead, LeadPatch, Message, NumberCheck, NumberPlan, ServerInfo, Status, Template } from "./api";
 
 const now = Math.floor(Date.now() / 1000);
 const H = 3600;
@@ -87,20 +87,46 @@ let templates: Template[] = [
   { id: 1, name: "Sapaan pertama", body: "Halo Kak {nama}, perkenalkan saya dari Siap Digital. Kami bantu {kategori} punya sistem absensi & pembayaran online. Boleh saya kirim info singkatnya?" },
   { id: 2, name: "Tawaran demo", body: "Selamat siang Kak {nama}, boleh minta waktu 10 menit untuk demo sistemnya?" },
 ];
-let autosend: AutoSendConfig = { enabled: false, numbers: [{ Server: "vps1", Session: "nomor1" }], interval_minutes: 60, interval_max_minutes: 90, start_hour: 8, end_hour: 20 };
+let autosend: AutoSendConfig = { enabled: false, numbers: [{ Server: "vps1", Session: "nomor1" }, { Server: "vps1", Session: "nomor2", interval_minutes: 120, interval_max_minutes: 180, start_hour: 10, end_hour: 22 }], interval_minutes: 60, interval_max_minutes: 90, start_hour: 8, end_hour: 20 };
 const autoEvents: AutoEvent[] = [
   { at: new Date(Date.now() - 50 * 60_000).toISOString(), server: "vps1", session: "nomor1", lead_id: 3, name: "Bimbel Cahaya", phone: "6281234567892", ok: true, message: "terkirim" },
   { at: new Date(Date.now() - 110 * 60_000).toISOString(), server: "vps1", session: "nomor1", lead_id: 9, phone: "6281234567899", ok: false, message: "dilewati: nomor 6281234567899 tidak terdaftar di WhatsApp" },
 ];
 const mockQueued = () => leads.filter((l) => queueable(l) && l.draft && !l.auto_error && l.wa_check !== "invalid").length;
+
+/** Gabungan pengaturan nomor dengan pengaturan umum, seperti Plan() di Go. */
+const mockPlan = (n: AutoSendNumber): NumberPlan => {
+  const lo = n.interval_minutes || autosend.interval_minutes;
+  let hi = n.interval_max_minutes || (n.interval_minutes ? 0 : autosend.interval_max_minutes);
+  if (hi && hi < lo) hi = 0;
+  return {
+    Server: n.Server,
+    Session: n.Session,
+    interval_minutes: lo,
+    interval_max_minutes: hi,
+    start_hour: n.start_hour ?? autosend.start_hour,
+    end_hour: n.end_hour ?? autosend.end_hour,
+    custom: !!(n.interval_minutes || n.interval_max_minutes || n.start_hour != null || n.end_hour != null),
+  };
+};
+
 const mockStatus = (): AutoSendStatus => {
   const h = new Date().getHours();
+  const plans = autosend.numbers.map(mockPlan);
   return {
     config: structuredClone(autosend),
-    active: autosend.enabled && h >= autosend.start_hour && h < autosend.end_hour,
+    // Tiap nomor punya jam sendiri, jadi "berjalan" kalau ada satu yang aktif.
+    active: autosend.enabled && plans.some((p) => h >= p.start_hour && h < p.end_hour),
     queued: mockQueued(),
     now: new Date().toISOString(),
-    numbers: autosend.numbers.map((n) => ({ server: n.Server, session: n.Session, last_sent: autoEvents[0].at, next_at: new Date(Date.now() + 10 * 60_000).toISOString() })),
+    numbers: plans.map((p) => ({
+      server: p.Server,
+      session: p.Session,
+      plan: p,
+      in_hours: h >= p.start_hour && h < p.end_hour,
+      last_sent: autoEvents[0].at,
+      next_at: new Date(Date.now() + p.interval_minutes * 60_000).toISOString(),
+    })),
     events: autoEvents,
   };
 };

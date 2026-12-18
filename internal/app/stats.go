@@ -43,30 +43,24 @@ type Stats struct {
 	Capacity int  `json:"capacity_per_day"`
 }
 
-// capacityPerDay: berapa pesan yang bisa dikirim sehari dengan pengaturan
-// sekarang (jumlah nomor x jam aktif / jeda). Kalau disaring ke satu nomor,
-// yang dihitung hanya nomor itu.
+// capacityPerDay: berapa pesan yang bisa dikirim sehari. Dihitung per nomor
+// lalu dijumlahkan, karena tiap nomor boleh punya jeda dan jam aktif sendiri.
+// Kalau disaring ke satu nomor, yang dihitung hanya nomor itu.
 func (a *App) capacityPerDay(cfg AutoSendConfig, f store.StatsFilter) int {
-	hours := cfg.EndHour - cfg.StartHour
-	count := len(cfg.Numbers)
-	if f.Active() {
-		count = 0
-		for _, n := range cfg.Numbers {
-			if n.Session == f.Session && (f.Server == "" || n.Server == f.Server) {
-				count++
-			}
+	total := 0.0
+	for _, p := range cfg.Plans() {
+		if f.Active() && (p.Session != f.Session || (f.Server != "" && p.Server != f.Server)) {
+			continue
 		}
+		hours := p.EndHour - p.StartHour
+		// Jedanya diacak dalam rentang, jadi kapasitasnya pakai jeda rata-rata.
+		gap := a.avgGap(p)
+		if hours <= 0 || gap <= 0 {
+			continue
+		}
+		total += float64(hours) * float64(time.Hour) / float64(gap)
 	}
-	if hours <= 0 || count == 0 {
-		return 0
-	}
-	// Jedanya diacak dalam rentang, jadi kapasitasnya pakai jeda rata-rata.
-	interval := a.avgGap(cfg)
-	if interval <= 0 {
-		return 0
-	}
-	perNumber := float64(hours) * float64(time.Hour) / float64(interval)
-	return int(perNumber * float64(count))
+	return int(total)
 }
 
 // Stats merangkum satu hari WIB beserta tren days hari terakhir. Kalau
@@ -129,7 +123,7 @@ func (a *App) Stats(ctx context.Context, day string, days int, f store.StatsFilt
 		Server: f.Server, Session: f.Session,
 		Today: today, Totals: totals, Numbers: numbers, Series: series,
 		Funnel: fn, Failures: failures,
-		Queued: queued, Enabled: cfg.Enabled, Active: cfg.Enabled && inHours(cfg, now),
+		Queued: queued, Enabled: cfg.Enabled, Active: cfg.Enabled && anyInHours(cfg, now),
 		Capacity: a.capacityPerDay(cfg, f),
 	}, nil
 }

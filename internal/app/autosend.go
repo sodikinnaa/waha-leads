@@ -67,9 +67,34 @@ func (a *App) ApplyDrafts(ctx context.Context, templateID int64, text string, t 
 
 // ---- Pengaturan auto kirim ----
 
+// AutoSendNumber: satu nomor pengirim. Jeda dan jam aktifnya boleh diatur
+// sendiri; field yang dibiarkan kosong (0 / null) mengikuti pengaturan umum di
+// AutoSendConfig. Dengan begitu konfigurasi lama yang cuma berisi server &
+// sesi tetap terbaca apa adanya, tanpa perlu migrasi.
+type AutoSendNumber struct {
+	store.Account
+	IntervalMinutes    int  `json:"interval_minutes,omitempty"`
+	IntervalMaxMinutes int  `json:"interval_max_minutes,omitempty"`
+	StartHour          *int `json:"start_hour,omitempty"`
+	EndHour            *int `json:"end_hour,omitempty"`
+}
+
+// NumberPlan: pengaturan efektif sebuah nomor setelah digabung dengan
+// pengaturan umum. Inilah yang dipakai worker dan ditampilkan di dashboard.
+type NumberPlan struct {
+	store.Account
+	IntervalMinutes    int `json:"interval_minutes"`
+	IntervalMaxMinutes int `json:"interval_max_minutes"`
+	StartHour          int `json:"start_hour"`
+	EndHour            int `json:"end_hour"`
+	// Custom: nomor ini mengatur sendiri, tidak sekadar ikut pengaturan umum.
+	Custom bool `json:"custom"`
+}
+
 type AutoSendConfig struct {
-	Enabled bool            `json:"enabled"`
-	Numbers []store.Account `json:"numbers"`
+	Enabled bool             `json:"enabled"`
+	Numbers []AutoSendNumber `json:"numbers"`
+	// Pengaturan umum, dipakai nomor yang tidak mengatur sendiri.
 	// Jeda minimal antarpesan per nomor, menit (minimal 60).
 	IntervalMinutes int `json:"interval_minutes"`
 	// Jeda maksimal, menit. Kalau lebih besar dari IntervalMinutes, jeda tiap
@@ -81,38 +106,91 @@ type AutoSendConfig struct {
 	EndHour   int `json:"end_hour"`
 }
 
+// Plan menggabungkan pengaturan sebuah nomor dengan pengaturan umum.
+func (cfg AutoSendConfig) Plan(n AutoSendNumber) NumberPlan {
+	p := NumberPlan{Account: n.Account,
+		IntervalMinutes: cfg.IntervalMinutes, IntervalMaxMinutes: cfg.IntervalMaxMinutes,
+		StartHour: cfg.StartHour, EndHour: cfg.EndHour}
+	if n.IntervalMinutes > 0 {
+		p.IntervalMinutes, p.Custom = n.IntervalMinutes, true
+		// Jeda maks umum bisa jadi lebih kecil dari jeda min nomor ini;
+		// biarkan jadi jeda tetap sampai nomornya mengisi maksnya sendiri.
+		if p.IntervalMaxMinutes < p.IntervalMinutes {
+			p.IntervalMaxMinutes = 0
+		}
+	}
+	if n.IntervalMaxMinutes > 0 {
+		p.IntervalMaxMinutes, p.Custom = n.IntervalMaxMinutes, true
+	}
+	if n.StartHour != nil {
+		p.StartHour, p.Custom = *n.StartHour, true
+	}
+	if n.EndHour != nil {
+		p.EndHour, p.Custom = *n.EndHour, true
+	}
+	return p
+}
+
+// Plans: pengaturan efektif semua nomor pengirim.
+func (cfg AutoSendConfig) Plans() []NumberPlan {
+	out := make([]NumberPlan, 0, len(cfg.Numbers))
+	for _, n := range cfg.Numbers {
+		out = append(out, cfg.Plan(n))
+	}
+	return out
+}
+
 const autoSendKey = "autosend"
 
 func defaultAutoSend() AutoSendConfig {
-	return AutoSendConfig{Numbers: []store.Account{}, IntervalMinutes: 60, IntervalMaxMinutes: 90, StartHour: 8, EndHour: 20}
+	return AutoSendConfig{Numbers: []AutoSendNumber{}, IntervalMinutes: 60, IntervalMaxMinutes: 90, StartHour: 8, EndHour: 20}
 }
 
 func (a *App) AutoSend(ctx context.Context) (AutoSendConfig, error) {
 	cfg := defaultAutoSend()
 	_, err := a.Store.GetSetting(ctx, autoSendKey, &cfg)
 	if cfg.Numbers == nil {
-		cfg.Numbers = []store.Account{}
+		cfg.Numbers = []AutoSendNumber{}
 	}
 	return cfg, err
+}
+
+// checkInterval memeriksa sepasang jeda. Dipakai untuk pengaturan umum dan
+// untuk tiap nomor, supaya aturannya persis sama di kedua tempat.
+func checkInterval(min, max int, what string) error {
+	if min != 0 && min < 60 {
+		return fmt.Errorf("jeda %s minimal 60 menit", what)
+	}
+	if max != 0 {
+		if max > 1440 {
+			return fmt.Errorf("jeda maksimal %s paling lama 1440 menit (24 jam)", what)
+		}
+		if min != 0 && max < min {
+			return fmt.Errorf("jeda maksimal %s tidak boleh lebih kecil dari jeda minimalnya", what)
+		}
+	}
+	return nil
+}
+
+func checkHours(start, end int, what string) error {
+	if start < 0 || end > 24 || start >= end {
+		return fmt.Errorf("jam aktif %s tidak valid (mulai harus lebih kecil dari selesai, 0-24)", what)
+	}
+	return nil
 }
 
 func (a *App) SetAutoSend(ctx context.Context, cfg AutoSendConfig) (AutoSendConfig, error) {
 	if cfg.IntervalMinutes < 60 {
 		return cfg, errors.New("jeda per nomor minimal 60 menit")
 	}
-	if cfg.IntervalMaxMinutes != 0 {
-		if cfg.IntervalMaxMinutes < cfg.IntervalMinutes {
-			return cfg, errors.New("jeda maksimal tidak boleh lebih kecil dari jeda minimal")
-		}
-		if cfg.IntervalMaxMinutes > 1440 {
-			return cfg, errors.New("jeda maksimal paling lama 1440 menit (24 jam)")
-		}
+	if err := checkInterval(cfg.IntervalMinutes, cfg.IntervalMaxMinutes, "umum"); err != nil {
+		return cfg, err
 	}
-	if cfg.StartHour < 0 || cfg.EndHour > 24 || cfg.StartHour >= cfg.EndHour {
-		return cfg, errors.New("jam aktif tidak valid (mulai harus lebih kecil dari selesai, 0-24)")
+	if err := checkHours(cfg.StartHour, cfg.EndHour, "umum"); err != nil {
+		return cfg, err
 	}
 	seen := map[store.Account]bool{}
-	nums := []store.Account{}
+	nums := []AutoSendNumber{}
 	for _, n := range cfg.Numbers {
 		acc, err := a.LeadAccount(n.Server, n.Session)
 		if err != nil {
@@ -122,10 +200,23 @@ func (a *App) SetAutoSend(ctx context.Context, cfg AutoSendConfig) (AutoSendConf
 			continue
 		}
 		k := store.Account{Server: acc[0], Session: acc[1]}
-		if !seen[k] {
-			seen[k] = true
-			nums = append(nums, k)
+		if seen[k] {
+			continue
 		}
+		seen[k] = true
+		n.Account = k
+		if err := checkInterval(n.IntervalMinutes, n.IntervalMaxMinutes, "nomor "+k.Session); err != nil {
+			return cfg, err
+		}
+		// Jam aktif per nomor: kalau salah satu diisi, pasangannya diambil
+		// dari pengaturan umum lalu dicek sebagai satu kesatuan.
+		if n.StartHour != nil || n.EndHour != nil {
+			p := cfg.Plan(n)
+			if err := checkHours(p.StartHour, p.EndHour, "nomor "+k.Session); err != nil {
+				return cfg, err
+			}
+		}
+		nums = append(nums, n)
 	}
 	cfg.Numbers = nums
 	if cfg.Enabled && len(nums) == 0 {
@@ -158,8 +249,12 @@ type AutoEvent struct {
 }
 
 type AutoNumberState struct {
-	Server   string `json:"server"`
-	Session  string `json:"session"`
+	Server  string `json:"server"`
+	Session string `json:"session"`
+	// Plan: jeda & jam aktif yang benar-benar dipakai nomor ini.
+	Plan    NumberPlan `json:"plan"`
+	InHours bool       `json:"in_hours"`
+
 	LastSent string `json:"last_sent,omitempty"`
 	NextAt   string `json:"next_at"`
 }
@@ -189,8 +284,8 @@ func (a *App) logAuto(ctx context.Context, e AutoEvent) {
 }
 
 // interval efektif: pengaturan, tapi tidak lebih cepat dari jeda kontak dingin.
-func (a *App) autoInterval(cfg AutoSendConfig) time.Duration {
-	d := time.Duration(cfg.IntervalMinutes) * time.Minute
+func (a *App) autoInterval(minutes int) time.Duration {
+	d := time.Duration(minutes) * time.Minute
 	if a.Cfg.ColdSendInterval.Duration > d {
 		d = a.Cfg.ColdSendInterval.Duration
 	}
@@ -204,32 +299,44 @@ func (a *App) autoInterval(cfg AutoSendConfig) time.Duration {
 // dipanggil: selama kiriman terakhirnya belum berubah nilainya tetap, jadi
 // jadwal "boleh kirim lagi" di dashboard tidak loncat-loncat tiap menit, dan
 // jeda yang benar-benar terpakai tidak bias ke batas bawah.
-func (a *App) autoGap(cfg AutoSendConfig, n store.Account, last time.Time) time.Duration {
-	lo := a.autoInterval(cfg)
-	hi := time.Duration(cfg.IntervalMaxMinutes) * time.Minute
+func (a *App) autoGap(p NumberPlan, last time.Time) time.Duration {
+	lo := a.autoInterval(p.IntervalMinutes)
+	hi := time.Duration(p.IntervalMaxMinutes) * time.Minute
 	if hi <= lo || last.IsZero() {
 		return lo
 	}
 	h := fnv.New64a()
-	fmt.Fprintf(h, "%s|%s|%d", n.Server, n.Session, last.Unix())
+	fmt.Fprintf(h, "%s|%s|%d", p.Server, p.Session, last.Unix())
 	spread := int64(hi-lo)/int64(time.Minute) + 1
 	return lo + time.Duration(int64(h.Sum64()%uint64(spread)))*time.Minute
 }
 
 // avgGap: jeda rata-rata, dipakai untuk memperkirakan kapasitas per hari
 // sekarang jedanya tidak lagi satu angka tetap.
-func (a *App) avgGap(cfg AutoSendConfig) time.Duration {
-	lo := a.autoInterval(cfg)
-	hi := time.Duration(cfg.IntervalMaxMinutes) * time.Minute
+func (a *App) avgGap(p NumberPlan) time.Duration {
+	lo := a.autoInterval(p.IntervalMinutes)
+	hi := time.Duration(p.IntervalMaxMinutes) * time.Minute
 	if hi <= lo {
 		return lo
 	}
 	return (lo + hi) / 2
 }
 
-func inHours(cfg AutoSendConfig, t time.Time) bool {
+// inHours: jam aktif sebuah nomor.
+func inHours(p NumberPlan, t time.Time) bool {
 	h := t.In(WIB).Hour()
-	return h >= cfg.StartHour && h < cfg.EndHour
+	return h >= p.StartHour && h < p.EndHour
+}
+
+// anyInHours: ada nomor yang sedang di jam aktifnya. Dipakai untuk lampu
+// "Berjalan" di dashboard, karena tiap nomor kini punya jamnya sendiri.
+func anyInHours(cfg AutoSendConfig, t time.Time) bool {
+	for _, p := range cfg.Plans() {
+		if inHours(p, t) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) AutoSendStatus(ctx context.Context) (*AutoSendStatus, error) {
@@ -242,17 +349,18 @@ func (a *App) AutoSendStatus(ctx context.Context) (*AutoSendStatus, error) {
 		return nil, err
 	}
 	now := a.now()
-	st := &AutoSendStatus{Config: cfg, Active: cfg.Enabled && inHours(cfg, now), Queued: q,
+	st := &AutoSendStatus{Config: cfg, Active: cfg.Enabled && anyInHours(cfg, now), Queued: q,
 		Now: now.In(WIB).Format(time.RFC3339), Number: []AutoNumberState{}}
-	for _, n := range cfg.Numbers {
-		last, err := a.Store.LastColdSend(ctx, n.Server, n.Session)
+	for _, p := range cfg.Plans() {
+		last, err := a.Store.LastColdSend(ctx, p.Server, p.Session)
 		if err != nil {
 			return nil, err
 		}
-		ns := AutoNumberState{Server: n.Server, Session: n.Session, NextAt: now.In(WIB).Format(time.RFC3339)}
+		ns := AutoNumberState{Server: p.Server, Session: p.Session, Plan: p,
+			InHours: inHours(p, now), NextAt: now.In(WIB).Format(time.RFC3339)}
 		if !last.IsZero() {
 			ns.LastSent = last.In(WIB).Format(time.RFC3339)
-			if next := last.Add(a.autoGap(cfg, n, last)); next.After(now) {
+			if next := last.Add(a.autoGap(p, last)); next.After(now) {
 				ns.NextAt = next.In(WIB).Format(time.RFC3339)
 			}
 		}
@@ -302,23 +410,28 @@ func (a *App) AutoSendTick(ctx context.Context) int {
 	}
 	defer a.autoRun.Unlock()
 	cfg, err := a.AutoSend(ctx)
-	if err != nil || !cfg.Enabled || len(cfg.Numbers) == 0 || !inHours(cfg, a.now()) {
+	if err != nil || !cfg.Enabled || len(cfg.Numbers) == 0 {
 		return 0
 	}
+	plans := cfg.Plans()
 	// Rotasi: nomor pertama bergeser tiap putaran supaya antrian terbagi rata.
 	a.autoMu.Lock()
-	start := a.autoRotor % len(cfg.Numbers)
+	start := a.autoRotor % len(plans)
 	a.autoRotor++
 	a.autoMu.Unlock()
 
 	sent := 0
-	for i := range cfg.Numbers {
-		n := cfg.Numbers[(start+i)%len(cfg.Numbers)]
-		last, err := a.Store.LastColdSend(ctx, n.Server, n.Session)
-		if err != nil || (!last.IsZero() && a.now().Sub(last) < a.autoGap(cfg, n, last)) {
+	for i := range plans {
+		p := plans[(start+i)%len(plans)]
+		// Jam aktif dicek per nomor: tiap nomor punya jamnya sendiri.
+		if !inHours(p, a.now()) {
 			continue
 		}
-		if a.autoSendOne(ctx, n) {
+		last, err := a.Store.LastColdSend(ctx, p.Server, p.Session)
+		if err != nil || (!last.IsZero() && a.now().Sub(last) < a.autoGap(p, last)) {
+			continue
+		}
+		if a.autoSendOne(ctx, p.Account) {
 			sent++
 		}
 	}
