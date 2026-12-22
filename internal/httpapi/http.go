@@ -27,7 +27,9 @@ import (
 func Handler(a *app.App) http.Handler {
 	mux := http.NewServeMux()
 
-	var mcpOpts []server.StreamableHTTPOption
+	// upload_file menerima base64 di badan request: batas bawaan 4 MB dinaikkan
+	// supaya muat file sebesar app.MaxFileSize (base64 + baris baru).
+	mcpOpts := []server.StreamableHTTPOption{server.WithMaxRequestBodyBytes(app.MaxFileSize*3/2 + 1<<20)}
 	if a.Cfg.PublicURL != "" {
 		if u, err := url.Parse(a.Cfg.PublicURL); err == nil && u.Host != "" {
 			mcpOpts = append(mcpOpts, server.WithAllowedHosts(u.Host))

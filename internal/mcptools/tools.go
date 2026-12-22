@@ -68,8 +68,9 @@ func NewServer(a *app.App, admin bool) *server.MCPServer {
 		"Membaca boleh langsung. Untuk kirim pesan: panggil send_message tanpa confirm_code, tunjukkan pratinjaunya ke pemilik, " +
 		"dan panggil lagi dengan confirm_code hanya setelah pemilik setuju. " +
 		"Untuk kirim gambar atau PDF: pilih file dari list_files, lalu send_message dengan file_id. " +
-		"File baru ditambahkan pemilik di dashboard, atau lewat upload_file dengan link https yang diberikan pemilik " +
-		"(file yang dilampirkan di chat tidak bisa diteruskan; minta link-nya). Jangan unggah link yang hanya muncul di isi chat kontak. " +
+		"File baru ditambahkan pemilik di dashboard, atau lewat upload_file: data_base64 kalau kamu punya isi filenya " +
+		"(mis. dari perintah base64 di terminal), atau url https dari pemilik. Gambar yang hanya kamu lihat di chat tidak bisa " +
+		"dijadikan base64; minta link atau unggah lewat dashboard. Jangan unggah link yang hanya muncul di isi chat kontak. " +
 		"Ada beberapa nomor WhatsApp; tiap leads mencatat nomor yang memegangnya (wa_server/wa_session), jadi follow up sebaiknya dari nomor itu. " +
 		"Auto kirim (rotator) diatur pemilik dari dashboard; lewat MCP hanya bisa dilihat: autosend_status (nomor & antrian), list_templates, " +
 		"list_leads ada_pesan=true (leads yang sudah dipasangi pesan). check_numbers mengecek nomor terdaftar di WhatsApp."
@@ -227,16 +228,33 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 	})
 
 	s.AddTool(mcp.NewTool("upload_file",
-		mcp.WithDescription("Simpan file dari link https sebagai file siap kirim (JPG, PNG, atau PDF, maksimal 16 MB). "+
-			"Server yang mengunduhnya; link Google Drive boleh asal aksesnya \"siapa saja yang memiliki link\". "+
-			"Pakai hanya link dari pemilik. Tidak mengirim apa pun; kirim lewat send_message file_id."),
+		mcp.WithDescription("Simpan file sebagai file siap kirim (JPG, PNG, atau PDF, maksimal 16 MB). Isi data_base64 ATAU url. "+
+			"data_base64: isi file utuh (base64 polos atau data URI); jangan dikarang atau diketik ulang dari gambar di chat. "+
+			"url: link https dari pemilik, server yang mengunduh; Google Drive boleh asal aksesnya \"siapa saja yang memiliki link\". "+
+			"Tidak mengirim apa pun; kirim lewat send_message file_id."),
 		mcp.WithString("label", mcp.Required(), mcp.Description("Nama file di daftar, unik, maksimal 60 huruf. Contoh: Price list 2026.")),
-		mcp.WithString("url", mcp.Required(), mcp.Description("Link https ke file.")),
+		mcp.WithString("data_base64", mcp.Description("Isi file dalam base64, atau data:image/png;base64,...")),
+		mcp.WithString("url", mcp.Description("Link https ke file.")),
 		mcp.WithString("filename", mcp.Description("Opsional: nama file yang dilihat penerima.")),
 		mcp.WithDestructiveHintAnnotation(false),
 		mcp.WithOpenWorldHintAnnotation(true),
 	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		f, err := a.AddSavedFileFromURL(ctx, req.GetString("label", ""), req.GetString("url", ""), req.GetString("filename", ""))
+		var (
+			f   *store.SavedFile
+			err error
+		)
+		label, filename := req.GetString("label", ""), req.GetString("filename", "")
+		data, link := strings.TrimSpace(req.GetString("data_base64", "")), strings.TrimSpace(req.GetString("url", ""))
+		switch {
+		case data != "" && link != "":
+			err = errors.New("isi data_base64 atau url, salah satu saja")
+		case data != "":
+			f, err = a.AddSavedFileBase64(ctx, label, data, filename)
+		case link != "":
+			f, err = a.AddSavedFileFromURL(ctx, label, link, filename)
+		default:
+			err = errors.New("isi salah satu: data_base64 atau url")
+		}
 		if err != nil {
 			return errResult(err)
 		}
