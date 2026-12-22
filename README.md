@@ -13,8 +13,8 @@ WhatsApp ──► WAHA (beberapa server, beberapa nomor) ──webhook──►
 
 | Endpoint | Token | Tools |
 | --- | --- | --- |
-| `/mcp` | `MCP_TOKEN` | 15 tools harian |
-| `/mcp/admin` | `MCP_ADMIN_TOKEN` atau token login admin | 15 tools harian + 5 tools admin |
+| `/mcp` | `MCP_TOKEN` | 17 tools harian |
+| `/mcp/admin` | `MCP_ADMIN_TOKEN` atau token login admin | 17 tools harian + 5 tools admin |
 
 Harian:
 
@@ -23,7 +23,7 @@ Harian:
 3. `read_chat`: isi percakapan dengan satu kontak
 4. `find_unreplied`: chat yang belum dibalas lebih dari N jam, di semua nomor
 5. `check_number`: cek nomor terdaftar di WhatsApp
-6. `send_message`: kirim teks, dua langkah (pratinjau + `confirm_code`), ada jeda untuk kontak yang belum pernah membalas. Tujuan bisa `to` (nomor) atau `lead_id` (dari `list_leads`/`list_followups`). Tanpa `session`, dikirim dari nomor yang memegang leads tujuan. Pesan yang sama juga bisa dikirim dari dashboard: panel leads → Kirim WhatsApp (pratinjau dulu, lalu Kirim sekarang)
+6. `send_message`: kirim teks atau file siap kirim (`file_id` dari `list_files`), dua langkah (pratinjau + `confirm_code`), ada jeda untuk kontak yang belum pernah membalas. Tujuan bisa `to` (nomor) atau `lead_id` (dari `list_leads`/`list_followups`). Tanpa `session`, dikirim dari nomor yang memegang leads tujuan. Pesan yang sama juga bisa dikirim dari dashboard: panel leads → Kirim WhatsApp (pratinjau dulu, lalu Kirim sekarang)
 7. `import_leads`: impor CSV (nama, nomor, kategori, alamat, sumber)
 8. `get_lead`: detail leads + riwayat chat
 9. `list_followups`: leads yang jadwal follow up-nya hari ini atau lewat, bisa difilter per nomor WA
@@ -31,6 +31,8 @@ Harian:
 11. `list_leads`: daftar leads dengan filter status, kata kunci, dan nomor WA, plus jumlah leads per nomor
 
 Admin: `create_session` (buat nomor baru + QR), `get_qr`, `restart_session`, `set_webhook` dan `stop_session` (keduanya wajib `confirm=true`).
+
+Juga `list_templates`, `render_template`, `autosend_status`, `stats`, `check_numbers`, dan `list_files` (dijelaskan di bawah).
 
 **Automation di MCP hanya-baca.** Lewat MCP hanya bisa melihat: `list_templates`, `render_template`, `autosend_status` (nomor pengirim, jeda, jam aktif, antrian, log), `stats` (ringkasan monitoring harian), dan `list_leads ada_pesan=true` (leads yang sudah dipasangi pesan). Mengubah template, memasang pesan ke leads, dan menyalakan/mematikan rotator hanya dari dashboard. `update_lead` tidak menerima `draft`, dan kolom `pesan`/`template` di `import_leads` lewat MCP diabaikan.
 
@@ -55,6 +57,12 @@ Admin: `create_session` (buat nomor baru + QR), `get_qr`, `restart_session`, `se
 **Beberapa nomor WA.** Tiap leads mencatat nomor WA kita yang memegangnya (`wa_server`/`wa_session`): otomatis nomor yang terakhir chat dengannya (masuk maupun keluar), atau diatur manual dari dashboard / `update_lead` untuk membagi leads. Daftar leads dan follow up bisa difilter per nomor.
 
 Status leads: `belum_dichat`, `sudah_dichat`, `membalas`, `minat`, `tidak_minat`, `deal`. Webhook otomatis menaikkan status jadi `sudah_dichat` saat kamu mengirim, dan `membalas` saat leads membalas. Nomor asing yang mengirim pesan otomatis jadi leads baru dengan sumber `whatsapp_masuk`.
+
+## Kirim file
+
+Di dashboard, halaman Chat: tombol lampiran, tarik-lepas, atau tempel. JPG, PNG, atau PDF, maksimal 16 MB, satu file per pesan. Ada pratinjau sebelum terkirim, dan jeda kontak baru berlaku sama seperti teks. File yang terkirim disimpan di `media/` di sebelah database (ikut dibackup bersama folder `data/`) dan tidak dihapus otomatis. Auto kirim belum bisa mengirim file.
+
+**File siap kirim.** Menu *File siap kirim* menyimpan file yang sering dipakai (brosur, price list). Pilih dari Chat lewat tombol *File tersimpan*, atau lewat MCP: `list_files`, lalu `send_message` dengan `file_id` (`text` jadi caption), pratinjau dulu dan kirim dengan `confirm_code`. MCP hanya bisa memakai file yang sudah disimpan, tidak bisa mengunggah atau menghapus.
 
 ## Menjalankan di server (production)
 
@@ -96,6 +104,9 @@ Tanpa `PUBLIC_URL`, sesi baru tidak dipasangi webhook, jadi chat masuk tidak ter
 - `POST /api/admin/logout`
 - `GET /api/servers`, `POST /api/servers` `{"name","url","api_key","force"}`, `PUT /api/servers/{name}` `{"url","api_key"?,"force"}`, `DELETE /api/servers/{name}`
 - `GET /api/accounts`
+- `POST /api/files/prepare` (multipart: `file`, `to`, `caption`, `server`, `session`) → pratinjau, lalu `POST /api/messages/confirm` atau `/api/messages/cancel` `{"confirm_code"}`
+- `GET /api/files/{id}`: unduh file terkirim atau file siap kirim
+- `GET /api/library`, `POST /api/library` (multipart: `label`, `file`), `DELETE /api/library/{id}`; kirimnya lewat `/api/files/prepare` dengan `library_id`
 - `GET /api/leads?status=&q=`, `GET /api/leads/counts`, `GET /api/leads/{id}`
 - `PATCH /api/leads/{id}` `{"status","next_followup","note","name"}`
 - `POST /api/leads/import` `{"csv","source"}`

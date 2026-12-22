@@ -5,6 +5,7 @@ import { accountLabel } from "@/lib/accounts";
 import { useLabels } from "@/lib/labels";
 import { useGuard } from "@/lib/session";
 import { addDays, formatDateTime, formatPhone, todayWIB } from "@/lib/utils";
+import { AttachmentView } from "./attachment";
 import { DraftBox } from "./draft-box";
 import { SendBox } from "./send-box";
 import { Button } from "./ui/button";
@@ -289,7 +290,10 @@ export function LeadPanel({
                               : "rounded-md border border-line bg-paper px-2.5 py-1.5"
                           }
                         >
-                          <p className="whitespace-pre-wrap">{m.body || <span className="text-ink-3">[media]</span>}</p>
+                          {m.file && <AttachmentView file={m.file} />}
+                          {(m.body || !m.file) && (
+                            <p className="whitespace-pre-wrap">{m.body || <span className="text-ink-3">[media]</span>}</p>
+                          )}
                         </div>
                         <div className={"mt-0.5 text-xs text-ink-3 " + (m.from_me ? "text-right" : "")}>
                           {m.from_me ? `Saya · ${m.session}` : "Kontak"} · {formatDateTime(m.ts)}

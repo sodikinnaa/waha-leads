@@ -201,7 +201,24 @@ export interface AccountFilter {
   session: string;
 }
 
+/** File yang kita kirim lewat sistem ini. */
+export interface Attachment {
+  id: string;
+  name: string;
+  mimetype: string;
+  size: number;
+}
+
+/** File siap kirim yang disimpan di server. */
+export interface SavedFile extends Attachment {
+  label: string;
+}
+
+export const MAX_FILE_SIZE = 16 << 20;
+export const FILE_TYPES = ["image/jpeg", "image/png", "application/pdf"];
+
 export interface Message {
+  file?: Attachment;
   server: string;
   session: string;
   chat_id: string;
@@ -234,6 +251,7 @@ export interface InboxMessage {
   body: string;
   ts: number;
   has_media: boolean;
+  file?: Attachment;
 }
 
 export interface InboxChats {
@@ -320,6 +338,8 @@ export interface SendPreview {
   cold: boolean;
   expires_at: string;
   note: string;
+  /** Terisi kalau yang akan dikirim file; text = caption. */
+  file?: Omit<Attachment, "id">;
 }
 
 export interface SendResult {
@@ -328,6 +348,7 @@ export interface SendResult {
   session: string;
   to: string;
   warning?: string;
+  file?: Attachment;
 }
 
 export interface McpEndpoint {
@@ -453,6 +474,16 @@ export interface Api {
   /** session kosong = nomor yang memegang leads tujuan. */
   PrepareMessage(to: string, text: string, server: string, session: string): Promise<SendPreview>;
   ConfirmMessage(code: string): Promise<SendResult>;
+  /** Pratinjau file (unggahan baru atau file tersimpan); belum terkirim sampai ConfirmMessage. */
+  PrepareFile(to: string, caption: string, server: string, session: string, file: File | SavedFile): Promise<SendPreview>;
+  SavedFiles(): Promise<SavedFile[]>;
+  AddSavedFile(label: string, file: File): Promise<SavedFile>;
+  DeleteSavedFile(id: string): Promise<void>;
+  CancelMessage(code: string): Promise<void>;
+  /** URL gambar untuk ditampilkan (blob: atau data:). */
+  FileURL(id: string): Promise<string>;
+  /** Unduh / simpan file yang pernah dikirim. */
+  SaveFile(id: string, name: string): Promise<void>;
   Templates(): Promise<Template[]>;
   SaveTemplate(t: Template): Promise<Template>;
   DeleteTemplate(id: number): Promise<void>;
@@ -483,7 +514,41 @@ declare global {
 /** Dashboard web di /dashboard (build dengan `npm run build:web`). */
 export const isWeb = !window.go?.main?.App && import.meta.env.MODE === "web";
 export const isMock = !window.go?.main?.App && !isWeb;
-export const api: Api = window.go?.main?.App ?? (isWeb ? webApi : mockApi);
+const desktop = window.go?.main?.App;
+export const api: Api = desktop ? desktopApi(desktop) : isWeb ? webApi : mockApi;
+
+/** Objek File dan blob tidak bisa lewat jembatan Wails: diubah ke base64. */
+function desktopApi(app: Api): Api {
+  const go = app as unknown as {
+    PrepareFile(to: string, caption: string, server: string, session: string, name: string, data: string): Promise<SendPreview>;
+    PrepareSavedFile(to: string, caption: string, server: string, session: string, id: string): Promise<SendPreview>;
+    AddSavedFile(label: string, name: string, data: string): Promise<SavedFile>;
+    FileData(id: string): Promise<{ mimetype: string; data: string }>;
+  };
+  const base64 = async (file: File) => {
+    const url = await new Promise<string>((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result as string);
+      r.onerror = () => reject("File tidak bisa dibaca.");
+      r.readAsDataURL(file);
+    });
+    return url.slice(url.indexOf(",") + 1);
+  };
+  return {
+    ...app,
+    async PrepareFile(to, caption, server, session, file) {
+      if (!(file instanceof File)) return go.PrepareSavedFile(to, caption, server, session, file.id);
+      return go.PrepareFile(to, caption, server, session, file.name, await base64(file));
+    },
+    async AddSavedFile(label, file) {
+      return go.AddSavedFile(label, file.name, await base64(file));
+    },
+    async FileURL(id) {
+      const f = await go.FileData(id);
+      return `data:${f.mimetype};base64,${f.data}`;
+    },
+  };
+}
 
 export const SESSION_EXPIRED = "SESSION_EXPIRED";
 export const UNREACHABLE = "UNREACHABLE:";

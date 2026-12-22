@@ -34,6 +34,9 @@ type fakeWAHA struct {
 	history map[string][]map[string]any // riwayat chat tambahan (terbaru dulu)
 	configs map[string]map[string]any   // config sesi (GET/PUT /api/sessions/{name})
 	puts    int
+	// Kiriman file (sendImage/sendFile); failMedia membuat WAHA menolak.
+	media     []map[string]any
+	failMedia bool
 }
 
 func (f *fakeWAHA) handler(t *testing.T) http.Handler {
@@ -106,6 +109,32 @@ func (f *fakeWAHA) handler(t *testing.T) http.Handler {
 		f.mu.Unlock()
 		json.NewEncoder(w).Encode(map[string]any{"id": "sent-1", "fromMe": true})
 	})
+	media := func(kind string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			json.NewDecoder(r.Body).Decode(&body)
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.failMedia {
+				http.Error(w, `{"message":"Session status is not as expected"}`, 422)
+				return
+			}
+			body["kind"] = kind
+			f.media = append(f.media, body)
+			// Bentuk respons NOWEB: "key", bukan "id".
+			id := fmt.Sprintf("FILE%d", len(f.media))
+			chat, _ := body["chatId"].(string)
+			if f.history == nil {
+				f.history = map[string][]map[string]any{}
+			}
+			f.history[chat] = append([]map[string]any{{"id": "true_" + chat + "_" + id, "timestamp": time.Now().Unix(),
+				"to": chat, "fromMe": true, "body": body["caption"], "hasMedia": true}}, f.history[chat]...)
+			json.NewEncoder(w).Encode(map[string]any{"key": map[string]any{"id": id, "fromMe": true,
+				"remoteJid": strings.Replace(chat, "@c.us", "@s.whatsapp.net", 1)}, "messageTimestamp": fmt.Sprint(time.Now().Unix())})
+		}
+	}
+	mux.HandleFunc("POST /api/sendImage", media("image"))
+	mux.HandleFunc("POST /api/sendFile", media("file"))
 	mux.HandleFunc("POST /api/sessions", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		json.NewDecoder(r.Body).Decode(&body)
@@ -156,7 +185,8 @@ func setup(t *testing.T) *env {
 	cfg.UnrepliedAfter.Duration = 24 * time.Hour
 	cfg.AdminSessionTTL.Duration = time.Hour
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	cfg.DBPath = filepath.Join(t.TempDir(), "t.db")
+	st, err := store.Open(cfg.DBPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -479,8 +509,8 @@ func TestToolCount(t *testing.T) {
 	count := func(admin bool) int {
 		return len(mcptools.NewServer(e.app, admin).ListTools())
 	}
-	if d, a := count(false), count(true); d != 16 || a != 21 {
-		t.Fatalf("jumlah tools harian=%d admin=%d, harusnya 16 dan 21", d, a)
+	if d, a := count(false), count(true); d != 17 || a != 22 {
+		t.Fatalf("jumlah tools harian=%d admin=%d, harusnya 17 dan 22", d, a)
 	}
 }
 
@@ -1387,10 +1417,10 @@ func TestMCPConnectorURL(t *testing.T) {
 		return resp.StatusCode, string(b)
 	}
 	count := func(body string) int { return strings.Count(body, `"inputSchema"`) }
-	if code, body := post("/mcp/k/token-harian"); code != 200 || count(body) != 16 {
+	if code, body := post("/mcp/k/token-harian"); code != 200 || count(body) != 17 {
 		t.Fatalf("harian lewat URL: %d, %d tools", code, count(body))
 	}
-	if code, body := post("/mcp/admin/k/token-admin"); code != 200 || count(body) != 21 {
+	if code, body := post("/mcp/admin/k/token-admin"); code != 200 || count(body) != 22 {
 		t.Fatalf("admin lewat URL: %d, %d tools", code, count(body))
 	}
 	for _, p := range []string{"/mcp/admin/k/token-harian", "/mcp/k/salah", "/mcp/admin/k/", "/mcp/k/"} {

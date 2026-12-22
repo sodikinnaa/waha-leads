@@ -14,7 +14,9 @@ export const hasWebSession = () => !!sessionStorage.getItem(TOKEN_KEY);
 
 async function request<T>(method: string, path: string, body?: unknown, auth = true): Promise<T> {
   const headers: Record<string, string> = {};
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  // FormData: browser sendiri yang mengisi Content-Type beserta boundary-nya.
+  const form = body instanceof FormData;
+  if (body !== undefined && !form) headers["Content-Type"] = "application/json";
   if (auth) {
     const tok = sessionStorage.getItem(TOKEN_KEY);
     if (!tok) throw SESSION_EXPIRED;
@@ -22,7 +24,7 @@ async function request<T>(method: string, path: string, body?: unknown, auth = t
   }
   let resp: Response;
   try {
-    resp = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    resp = await fetch(path, { method, headers, body: body === undefined ? undefined : form ? body : JSON.stringify(body) });
   } catch {
     throw "Server tidak bisa dihubungi. Cek koneksi internet.";
   }
@@ -55,6 +57,25 @@ function pickCSV(): Promise<File | null> {
     input.addEventListener("cancel", () => resolve(null));
     input.click();
   });
+}
+
+// File butuh header Authorization, jadi tidak bisa langsung jadi src/href.
+const blobs = new Map<string, Promise<string>>();
+function fileURL(id: string): Promise<string> {
+  let p = blobs.get(id);
+  if (!p) {
+    p = (async () => {
+      const tok = sessionStorage.getItem(TOKEN_KEY);
+      if (!tok) throw SESSION_EXPIRED;
+      const resp = await fetch(`/api/files/${enc(id)}`, { headers: { Authorization: `Bearer ${tok}` } });
+      if (resp.status === 401) throw SESSION_EXPIRED;
+      if (!resp.ok) throw resp.status === 404 ? "File sudah tidak ada di server." : `Server membalas ${resp.status}`;
+      return URL.createObjectURL(await resp.blob());
+    })();
+    blobs.set(id, p);
+    p.catch(() => blobs.delete(id));
+  }
+  return p;
 }
 
 export const webApi: Api = {
@@ -144,6 +165,32 @@ export const webApi: Api = {
   CheckNumbers: (input) => request("POST", "/api/numbers/check", input),
   PrepareMessage: (to, text, server, session) => request("POST", "/api/messages/prepare", { to, text, server, session }),
   ConfirmMessage: (code) => request("POST", "/api/messages/confirm", { confirm_code: code }),
+  PrepareFile(to, caption, server, session, file) {
+    const form = new FormData();
+    form.set("to", to);
+    form.set("caption", caption);
+    form.set("server", server);
+    form.set("session", session);
+    if (file instanceof File) form.set("file", file, file.name);
+    else form.set("library_id", file.id);
+    return request("POST", "/api/files/prepare", form);
+  },
+  SavedFiles: () => request("GET", "/api/library"),
+  AddSavedFile(label, file) {
+    const form = new FormData();
+    form.set("label", label);
+    form.set("file", file, file.name);
+    return request("POST", "/api/library", form);
+  },
+  DeleteSavedFile: (id) => request("DELETE", `/api/library/${enc(id)}`),
+  CancelMessage: (code) => request("POST", "/api/messages/cancel", { confirm_code: code }),
+  FileURL: fileURL,
+  async SaveFile(id, name) {
+    const a = document.createElement("a");
+    a.href = await fileURL(id);
+    a.download = name;
+    a.click();
+  },
   InboxAccounts: () => request("GET", "/api/inbox/accounts"),
   InboxChats: (server, session) => request("GET", `/api/inbox/chats?server=${enc(server)}&session=${enc(session)}`),
   InboxMessages: (server, session, chat) =>

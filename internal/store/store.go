@@ -15,6 +15,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/sodikinnaa/waha-leads/internal/waha"
 )
 
 // Status leads yang dikenal.
@@ -63,6 +65,30 @@ CREATE TABLE IF NOT EXISTS messages (
 	ts       INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS messages_lead ON messages(lead_id, ts);
+
+-- File yang kita kirim; isinya di disk (<data>/media/<id>).
+CREATE TABLE IF NOT EXISTS attachments (
+	id         TEXT PRIMARY KEY,
+	server     TEXT NOT NULL,
+	session    TEXT NOT NULL,
+	chat_id    TEXT NOT NULL,
+	msg_key    TEXT NOT NULL DEFAULT '',
+	filename   TEXT NOT NULL,
+	mimetype   TEXT NOT NULL,
+	size       INTEGER NOT NULL,
+	created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS attachments_msg ON attachments(server, session, msg_key);
+
+-- File siap kirim; isinya di <data>/media/library/<id>.
+CREATE TABLE IF NOT EXISTS saved_files (
+	id         TEXT PRIMARY KEY,
+	label      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+	filename   TEXT NOT NULL,
+	mimetype   TEXT NOT NULL,
+	size       INTEGER NOT NULL,
+	created_at INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS sends (
 	server  TEXT NOT NULL,
@@ -534,6 +560,8 @@ type Message struct {
 	FromMe  bool   `json:"from_me"`
 	Body    string `json:"body"`
 	TS      int64  `json:"ts"`
+	// File: lampiran yang kita kirim lewat sistem ini.
+	File *Attachment `json:"file,omitempty"`
 }
 
 // RecordMessage menyimpan pesan dari webhook dan memperbarui leads yang
@@ -601,21 +629,41 @@ func (s *Store) RecordMessage(ctx context.Context, wahaID, phone string, m Messa
 
 // LeadMessages: pesan terakhir sebuah leads, urut lama ke baru.
 func (s *Store) LeadMessages(ctx context.Context, leadID int64, limit int) ([]Message, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT server, session, chat_id, from_me, body, ts FROM
+	rows, err := s.db.QueryContext(ctx, `SELECT id, server, session, chat_id, from_me, body, ts FROM
 		(SELECT * FROM messages WHERE lead_id = ? ORDER BY ts DESC LIMIT ?) ORDER BY ts`, leadID, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []Message{}
+	var keys []string
 	for rows.Next() {
-		var m Message
-		if err := rows.Scan(&m.Server, &m.Session, &m.ChatID, &m.FromMe, &m.Body, &m.TS); err != nil {
+		var (
+			m  Message
+			id string
+		)
+		if err := rows.Scan(&id, &m.Server, &m.Session, &m.ChatID, &m.FromMe, &m.Body, &m.TS); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
+		// id = "server|session|idWAHA"
+		keys = append(keys, waha.MessageKey(strings.TrimPrefix(id, m.Server+"|"+m.Session+"|")))
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close() // hanya ada satu koneksi database
+	for i, m := range out {
+		if !m.FromMe {
+			continue
+		}
+		att, err := s.AttachmentsByKey(ctx, m.Server, m.Session, []string{keys[i]})
+		if err != nil {
+			return nil, err
+		}
+		out[i].File = att[keys[i]]
+	}
+	return out, nil
 }
 
 // ---- Jeda kirim ----

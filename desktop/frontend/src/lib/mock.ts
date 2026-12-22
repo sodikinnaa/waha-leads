@@ -1,5 +1,5 @@
 // Data contoh untuk mengerjakan tampilan di browser. Semua nama dan nomor fiktif.
-import { STATUSES, queueable, renderTemplate } from "./api";
+import { SavedFile, STATUSES, queueable, renderTemplate } from "./api";
 import type { Account, Api, InboxChat, InboxMessage, AutoEvent, AutoSendConfig, AutoSendNumber, AutoSendStatus, Lead, LeadPatch, Message, NumberCheck, NumberPlan, ServerInfo, Status, Template } from "./api";
 
 const now = Math.floor(Date.now() / 1000);
@@ -247,6 +247,9 @@ const matchCandidate = (
 // ---- Halaman Chat (contoh) ----
 const inboxMsgs: Record<string, InboxMessage[]> = {};
 let pendingText = "";
+let pendingFile: { name: string; mimetype: string; size: number; url: string } | null = null;
+let savedFiles: SavedFile[] = [];
+const mockFiles = new Map<string, string>();
 const roomKey = (session: string, chat: string) => session + "|" + chat;
 const strangers: { session: string; chat_id: string; name: string; body: string; ago: number; me: boolean }[] = [
   { session: "nomor1", chat_id: "6281399990001@c.us", name: "Pak Hendra", body: "Mas, jadi ketemu besok jam 10?", ago: 1, me: false },
@@ -432,8 +435,53 @@ export const mockApi: Api = {
       note: cold ? "Kontak ini belum pernah membalas. Setelah terkirim, nomor ini harus menunggu 1h0m0s sebelum chat kontak baru lagi." : "Kontak ini sudah pernah membalas, jadi tidak kena jeda.",
     };
   },
+  PrepareFile: async (to, caption, server, session, file) => {
+    const p = await mockApi.PrepareMessage(to, caption || " .", server, session);
+    const info =
+      file instanceof File
+        ? { name: file.name, mimetype: file.type, size: file.size }
+        : { name: file.name, mimetype: file.mimetype, size: file.size };
+    pendingFile = { ...info, url: file instanceof File ? URL.createObjectURL(file) : (mockFiles.get(file.id) ?? "") };
+    pendingText = pendingText.slice(0, pendingText.indexOf("\n") + 1) + caption;
+    return { ...p, text: caption, file: info };
+  },
+  SavedFiles: () => wait([...savedFiles]),
+  AddSavedFile: async (label, file) => {
+    await wait(null, 300);
+    if (savedFiles.some((f) => f.label.toLowerCase() === label.trim().toLowerCase())) throw `sudah ada file bernama "${label}"`;
+    const f = { id: "s" + Date.now(), label: label.trim(), name: file.name, mimetype: file.type, size: file.size };
+    mockFiles.set(f.id, URL.createObjectURL(file));
+    savedFiles = [...savedFiles, f];
+    return f;
+  },
+  DeleteSavedFile: async (id) => {
+    savedFiles = savedFiles.filter((f) => f.id !== id);
+    await wait(null);
+  },
+  CancelMessage: async () => {
+    pendingText = "";
+    pendingFile = null;
+  },
+  FileURL: async (id) => mockFiles.get(id) ?? "",
+  SaveFile: async (id, name) => {
+    const a = document.createElement("a");
+    a.href = mockFiles.get(id) ?? "";
+    a.download = name;
+    a.click();
+  },
   ConfirmMessage: async () => {
     await wait(null, 500);
+    if (pendingFile) {
+      const { url, ...info } = pendingFile;
+      const f = { id: "f" + Date.now(), ...info };
+      mockFiles.set(f.id, url);
+      const i = pendingText.indexOf("\n");
+      const k = pendingText.slice(0, i);
+      inboxMsgs[k] = [...(inboxMsgs[k] ?? []), { id: "kirim-" + f.id, from_me: true, body: pendingText.slice(i + 1), ts: Math.floor(Date.now() / 1000), has_media: true, file: f }];
+      pendingText = "";
+      pendingFile = null;
+      return { sent: true, server: "vps1", session: "nomor1", to: "", file: f };
+    }
     if (pendingText) {
       const i = pendingText.indexOf("\n");
       const k = pendingText.slice(0, i);

@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { AccountsPage } from "@/pages/accounts";
 import { AutoSendPage } from "@/pages/autosend";
 import { ChatPage } from "@/pages/chat";
+import { FilesPage } from "@/pages/files";
 import { FollowupsPage } from "@/pages/followups";
 import { LeadsPage } from "@/pages/leads";
 import { LoginPage } from "@/pages/login";
@@ -14,7 +15,7 @@ import { ServersPage } from "@/pages/servers";
 import { StatsPage } from "@/pages/stats";
 import { TemplatesPage } from "@/pages/templates";
 
-type Page = "stats" | "chat" | "followups" | "leads" | "templates" | "autosend" | "accounts" | "servers" | "mcp";
+type Page = "stats" | "chat" | "followups" | "leads" | "templates" | "files" | "autosend" | "accounts" | "servers" | "mcp";
 
 export default function App() {
   // Web: tetap masuk setelah refresh selama token di sessionStorage masih ada.
@@ -67,6 +68,7 @@ export default function App() {
     { id: "followups", label: "Follow up hari ini", badge: followCount },
     { id: "leads", label: "Leads" },
     { id: "templates", label: "Template pesan" },
+    { id: "files", label: "File siap kirim" },
     { id: "autosend", label: "Auto kirim" },
     { id: "accounts", label: "Nomor WhatsApp" },
   ];
@@ -118,6 +120,7 @@ export default function App() {
           {page === "followups" && <FollowupsPage onCount={setFollowCount} />}
           {page === "leads" && <LeadsPage />}
           {page === "templates" && <TemplatesPage />}
+          {page === "files" && <FilesPage />}
           {page === "autosend" && <AutoSendPage />}
           {page === "accounts" && <AccountsPage onGoServers={() => setPage("servers")} />}
           {page === "servers" && <ServersPage onChanged={refreshServers} />}
