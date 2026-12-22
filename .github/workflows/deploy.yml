@@ -1,0 +1,74 @@
+name: Deploy
+
+# Jalan otomatis setelah CI hijau di main. Hanya container `app` yang dibangun
+# ulang; WAHA dan Caddy tidak disentuh, jadi sesi WhatsApp tetap login.
+on:
+  workflow_run:
+    workflows: [CI]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # Sidik jari host key VPS (publik, bukan rahasia). Mencegah tersambung ke server palsu.
+  HOST_KEY_FINGERPRINT: "SHA256:E/IScHP/eD7Bw1aTQAd+gitx65ZcKTZWl5DJofODuBw"
+  DEPLOY_DIR: "~/waha-leads"
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Siapkan SSH
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -t ed25519 -p "${VPS_PORT:-22}" "$VPS_HOST" > ~/.ssh/scanned 2>/dev/null
+          got=$(ssh-keygen -lf ~/.ssh/scanned | awk '{print $2}')
+          if [ "$got" != "$HOST_KEY_FINGERPRINT" ]; then
+            echo "::error::Host key VPS tidak cocok (dapat $got). Deploy dibatalkan."
+            exit 1
+          fi
+          cp ~/.ssh/scanned ~/.ssh/known_hosts
+
+      - name: Deploy app
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -p "${VPS_PORT:-22}" -o BatchMode=yes \
+            "$VPS_USER@$VPS_HOST" "DEPLOY_DIR=$DEPLOY_DIR bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd "${DEPLOY_DIR/#\~/$HOME}"
+          git pull --ff-only
+          dc="docker compose -f docker-compose.prod.yml"
+          # --no-deps: hanya app, WAHA dan Caddy tidak ikut restart.
+          $dc up -d --build --no-deps app
+          # Tunggu app sehat (maks ~60 detik).
+          for i in $(seq 1 30); do
+            if $dc exec -T app wget -qO- http://localhost:8080/healthz 2>/dev/null | grep -q ok; then
+              echo "app sehat setelah $((i*2)) detik"
+              docker image prune -f >/dev/null
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "app tidak sehat; log terakhir:"
+          $dc logs --tail 40 app
+          exit 1
+          REMOTE
