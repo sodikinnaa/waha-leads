@@ -10,17 +10,31 @@ import {
   MessagesSquare,
   PanelRightClose,
   PanelRightOpen,
+  Paperclip,
   RefreshCw,
   Search,
   SendHorizontal,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { AttachmentView } from "@/components/attachment";
+import { SendFileDialog } from "@/components/send-file";
 import { LeadPanel } from "@/components/lead-panel";
 import { StatusDot } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/input";
-import { api, errorText, type Account, type InboxChat, type InboxMessage, type Lead, type SendPreview } from "@/lib/api";
+import {
+  api,
+  errorText,
+  FILE_TYPES,
+  MAX_FILE_SIZE,
+  type Account,
+  type InboxChat,
+  type InboxMessage,
+  type Lead,
+  type SendPreview,
+  type SendResult,
+} from "@/lib/api";
 import { accountLabel } from "@/lib/accounts";
 import { useGuard } from "@/lib/session";
 import { cn, formatPhone } from "@/lib/utils";
@@ -198,7 +212,8 @@ function Bubble({ m, first }: { m: InboxMessage; first: boolean }) {
         )}
         data-from={mine ? "me" : "contact"}
       >
-        {m.has_media && (
+        {m.file && <AttachmentView file={m.file} />}
+        {m.has_media && !m.file && (
           <div className="mb-0.5 flex items-center gap-1.5 text-ink-3 italic">
             <Image className="size-3.5" aria-hidden /> Media (buka di HP)
           </div>
@@ -221,14 +236,17 @@ function Composer({
   disabled,
   sending,
   onSend,
+  onFiles,
 }: {
   text: string;
   setText: (v: string) => void;
   disabled: boolean;
   sending: boolean;
   onSend: () => void;
+  onFiles: (files: FileList) => void;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
 
   // Tinggi kotak ketik mengikuti isi, paling tinggi 6 baris.
   useEffect(() => {
@@ -252,14 +270,39 @@ function Composer({
 
   return (
     <div className="flex items-end gap-2 border-t border-line bg-paper px-4 py-2.5">
+      <input
+        ref={picker}
+        type="file"
+        accept={FILE_TYPES.join(",")}
+        className="hidden"
+        data-testid="file-input"
+        onChange={(e) => {
+          if (e.target.files?.length) onFiles(e.target.files);
+          e.target.value = ""; // file yang sama boleh dipilih lagi
+        }}
+      />
+      <button
+        onClick={() => picker.current?.click()}
+        disabled={disabled || sending}
+        aria-label="Lampirkan file"
+        title="Lampirkan gambar atau PDF (maks 16 MB)"
+        className="flex size-[38px] shrink-0 items-center justify-center rounded-full text-ink-2 hover:bg-black/[0.05] disabled:opacity-40"
+      >
+        <Paperclip className="size-[18px]" />
+      </button>
       <textarea
         ref={ref}
         rows={1}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKey}
+        onPaste={(e) => {
+          if (!e.clipboardData.files.length) return; // teks biasa: biarkan
+          e.preventDefault();
+          onFiles(e.clipboardData.files);
+        }}
         disabled={disabled}
-        placeholder={disabled ? "Pesan tidak bisa dikirim dari sini" : "Ketik pesan (Enter kirim, Shift+Enter baris baru)"}
+        placeholder={disabled ? "Pesan tidak bisa dikirim dari sini" : "Ketik pesan"}
         aria-label="Ketik pesan"
         className="max-h-[140px] min-h-[38px] flex-1 resize-none rounded-[8px] border border-line bg-surface px-3 py-2 text-[14px] leading-5 outline-none placeholder:text-ink-3 focus:border-line-strong disabled:opacity-60"
       />
@@ -313,6 +356,8 @@ export function ChatPage({ onGoAccounts }: { onGoAccounts: () => void }) {
   const [sendError, setSendError] = useState("");
   const [cold, setCold] = useState<SendPreview | null>(null);
   const [draft, setDraft] = useState("");
+  const [attach, setAttach] = useState<File | null>(null);
+  const [dragging, setDragging] = useState(false);
 
   const scroller = useRef<HTMLDivElement>(null);
   const current = useRef("");
@@ -390,6 +435,8 @@ export function ChatPage({ onGoAccounts }: { onGoAccounts: () => void }) {
     setSendError("");
     setCold(null);
     setDraft("");
+    setAttach(null);
+    setDragging(false);
     stick.current = true;
     void loadRoom(selected);
     const t = setInterval(() => {
@@ -436,9 +483,17 @@ export function ChatPage({ onGoAccounts }: { onGoAccounts: () => void }) {
 
   async function confirmSend(p: SendPreview, text: string) {
     await guard(api.ConfirmMessage(p.confirm_code));
+    showSent(text);
+    setCold(null);
+    setDraft("");
+  }
+
+  // Tampilkan kiriman di ruang chat dan daftar tanpa menunggu WAHA.
+  function showSent(text: string, result?: SendResult) {
+    const media = !!result?.file;
     const ts = Math.floor(Date.now() / 1000);
     stick.current = true;
-    setMessages((ms) => [...ms, { id: "baru-" + ts, from_me: true, body: text, ts, has_media: false }]);
+    setMessages((ms) => [...ms, { id: "baru-" + ts, from_me: true, body: text, ts, has_media: media, file: result?.file }]);
     setChats((cs) =>
       cs
         .map((c) =>
@@ -448,15 +503,36 @@ export function ChatPage({ onGoAccounts }: { onGoAccounts: () => void }) {
                 last_body: text,
                 last_from_me: true,
                 last_at: ts,
-                last_media: false,
+                last_media: media,
               }
             : c,
         )
         .sort((a, b) => b.last_at - a.last_at),
     );
-    setCold(null);
-    setDraft("");
     if (sel) setTimeout(() => void loadRoom(sel, true), 1500);
+  }
+
+  function pickFiles(files: FileList) {
+    const f = files[0];
+    setSendError("");
+    if (files.length > 1) return setSendError("Kirim satu file per pesan.");
+    if (!FILE_TYPES.includes(f.type)) return setSendError("Format tidak didukung. Pakai JPG, PNG, atau PDF.");
+    if (f.size > MAX_FILE_SIZE) return setSendError("File terlalu besar (maksimal 16 MB).");
+    setCold(null);
+    setAttach(f);
+  }
+
+  // Tarik file ke ruang chat. Selalu ditahan supaya browser tidak membuka file.
+  function onDrag(e: DragEvent) {
+    if (!e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    setDragging(!!selected);
+  }
+  function onDrop(e: DragEvent) {
+    if (!e.dataTransfer.files.length) return;
+    e.preventDefault();
+    setDragging(false);
+    if (selected) pickFiles(e.dataTransfer.files);
   }
 
   // Kontak yang sudah pernah membalas langsung terkirim. Kontak baru (kena jeda
@@ -501,7 +577,7 @@ export function ChatPage({ onGoAccounts }: { onGoAccounts: () => void }) {
   const multi = !fSession && accounts.length > 1;
 
   return (
-    <div className="flex h-full min-h-0">
+    <div className="flex h-full min-h-0" onDragOver={onDrag} onDrop={onDrop}>
       {/* Kiri: daftar chat */}
       <section className="flex w-[340px] shrink-0 flex-col border-r border-line bg-surface xl:w-[380px]">
         <header className="flex h-[54px] shrink-0 items-center gap-2 bg-paper px-3">
@@ -618,7 +694,17 @@ export function ChatPage({ onGoAccounts }: { onGoAccounts: () => void }) {
       </section>
 
       {/* Tengah: ruang chat */}
-      <section className="flex min-w-0 flex-1 flex-col">
+      <section
+        className="relative flex min-w-0 flex-1 flex-col"
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false);
+        }}
+      >
+        {dragging && sel && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center border-2 border-dashed border-accent bg-accent-soft/80 text-accent">
+            Lepas file untuk melampirkan (JPG, PNG, PDF)
+          </div>
+        )}
         {!sel ? (
           <EmptyRoom count={accounts.length} />
         ) : (
@@ -726,11 +812,37 @@ export function ChatPage({ onGoAccounts }: { onGoAccounts: () => void }) {
               </div>
             )}
             <div className="border-l border-line">
-              <Composer text={draft} setText={setDraft} disabled={!!cold} sending={sending} onSend={() => void send()} />
+              <Composer
+                text={draft}
+                setText={setDraft}
+                disabled={!!cold}
+                sending={sending}
+                onSend={() => void send()}
+                onFiles={pickFiles}
+              />
             </div>
           </>
         )}
       </section>
+
+      {sel && attach && (
+        <SendFileDialog
+          file={attach}
+          initialCaption={draft.trim()}
+          to={sel.chat_id}
+          server={sel.server}
+          session={sel.session}
+          recipient={displayName(sel)}
+          sender={accountLabel(accounts, sel.server, sel.session)}
+          onClose={() => setAttach(null)}
+          onSent={(result, caption) => {
+            setAttach(null);
+            setDraft("");
+            setSendError(result.warning ?? "");
+            showSent(caption, result);
+          }}
+        />
+      )}
 
       {/* Kanan: panel leads */}
       {sel && lead && panel && (

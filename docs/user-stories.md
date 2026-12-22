@@ -4,7 +4,7 @@
 
 | Kelompok | Kode | Status |
 | --- | --- | --- |
-| Kirim file, versi pertama | KF-01 sampai KF-05 | Belum dikerjakan, prioritas |
+| Kirim file, versi pertama | KF-01 sampai KF-05 | Selesai di kode; belum diuji dengan nomor WhatsApp asli |
 | Kirim file, menyusul | KF-06, KF-07 | Belum dikerjakan |
 | Tanggal dibuat di tabel leads | US-01 | Belum dikerjakan |
 | Fitur yang sudah ada | US-02 sampai US-19 | Ada di kode |
@@ -15,39 +15,39 @@
 
 Sebagai admin, saya ingin melampirkan gambar atau PDF di chat, supaya bisa mengirim brosur, price list, atau invoice tanpa membuka HP.
 
-- [ ] Ada tombol lampiran di samping kotak pesan. File juga bisa ditarik ke chat atau ditempel (paste).
-- [ ] Format: JPG, PNG, dan PDF, satu file per kiriman, maksimal 16 MB.
-- [ ] Gambar tampil sebagai foto di WhatsApp, dan PDF tampil sebagai dokumen dengan nama file aslinya.
+- [x] Ada tombol lampiran di samping kotak pesan. File juga bisa ditarik ke chat atau ditempel (paste).
+- [x] Format: JPG, PNG, dan PDF, satu file per kiriman, maksimal 16 MB.
+- [x] Gambar tampil sebagai foto di WhatsApp, dan PDF tampil sebagai dokumen dengan nama file aslinya.
 
 ### KF-02: Pratinjau sebelum kirim
 
 Sebagai admin, saya ingin melihat file, caption, dan tujuannya sebelum terkirim, supaya tidak salah file atau salah orang.
 
-- [ ] Pratinjau menampilkan gambar atau nama file, ukuran, nama leads, dan nomor pengirim.
-- [ ] Caption boleh kosong.
-- [ ] File baru terkirim setelah admin menekan **Kirim**, dan bisa dibatalkan.
+- [x] Pratinjau menampilkan gambar atau nama file, ukuran, nama leads, dan nomor pengirim.
+- [x] Caption boleh kosong.
+- [x] File baru terkirim setelah admin menekan **Kirim**, dan bisa dibatalkan.
 
 ### KF-03: Status dan kegagalan jelas
 
 Sebagai admin, saya ingin tahu file terkirim atau gagal, supaya tidak mengirim dua kali.
 
-- [ ] Selama proses kirim, tombol kirim terkunci.
-- [ ] Kalau gagal, alasannya tampil: file terlalu besar, format tidak didukung, atau nomor terputus.
-- [ ] Setelah gagal, file dan caption tetap ada untuk dicoba lagi.
+- [x] Selama proses kirim, tombol kirim terkunci.
+- [x] Kalau gagal, alasannya tampil: file terlalu besar, format tidak didukung, atau nomor terputus.
+- [x] Setelah gagal, file dan caption tetap ada untuk dicoba lagi.
 
 ### KF-04: Tercatat di riwayat chat
 
 Sebagai admin, saya ingin file yang saya kirim muncul di riwayat chat, supaya tahu apa yang sudah diterima leads.
 
-- [ ] Riwayat menampilkan nama file, caption, dan waktu kirim.
-- [ ] File yang sudah dikirim bisa dibuka lagi dari riwayat.
-- [ ] Status leads yang belum dichat naik jadi **Sudah dichat**, sama seperti kirim teks.
+- [x] Riwayat menampilkan nama file, caption, dan waktu kirim.
+- [x] File yang sudah dikirim bisa dibuka lagi dari riwayat.
+- [x] Status leads yang belum dichat naik jadi **Sudah dichat**, sama seperti kirim teks.
 
 ### KF-05: Aturan aman tetap berlaku
 
 Sebagai admin, saya ingin kirim file mengikuti jeda yang sama dengan teks, supaya nomor tidak mudah diblokir.
 
-- [ ] Jeda untuk kontak yang belum pernah membalas juga berlaku untuk file.
+- [x] Jeda untuk kontak yang belum pernah membalas juga berlaku untuk file.
 
 ## Kirim file: menyusul
 

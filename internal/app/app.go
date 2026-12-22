@@ -62,6 +62,7 @@ func New(ctx context.Context, cfg *config.Config, st *store.Store, box *secret.B
 			return nil, err
 		}
 	}
+	a.cleanPending()
 	return a, a.ReloadServers(ctx)
 }
 
@@ -283,6 +284,8 @@ type pendingSend struct {
 	// Auto: pratinjau ini dibuat auto kirim, bukan orang. Dipakai supaya
 	// statistik tidak menghitungnya dua kali sebagai kiriman manual.
 	Auto bool
+	// File: lampiran; Text jadi caption. nil = pesan teks biasa.
+	File *pendingFile
 }
 
 // markAutoSend menandai pratinjau sebagai milik auto kirim.
@@ -304,6 +307,8 @@ type SendPreview struct {
 	Cold        bool   `json:"cold"`
 	ExpiresAt   string `json:"expires_at"`
 	Note        string `json:"note"`
+	// File: terisi kalau yang akan dikirim lampiran (Text = caption).
+	File *FileInfo `json:"file,omitempty"`
 }
 
 // PrepareSend memeriksa tujuan dan jeda, lalu membuat kode konfirmasi.
@@ -313,6 +318,11 @@ func (a *App) PrepareSend(ctx context.Context, server, session, to, text string)
 	if text == "" {
 		return nil, errors.New("isi pesan kosong")
 	}
+	return a.prepare(ctx, server, session, to, text, nil)
+}
+
+// prepare: bagian bersama kirim teks dan file (tujuan, jeda, kode konfirmasi).
+func (a *App) prepare(ctx context.Context, server, session, to, text string, file *pendingFile) (*SendPreview, error) {
 	// Tanpa session: pakai nomor WA yang memegang leads tujuan (kalau ada),
 	// supaya percakapan tetap dari nomor yang sama.
 	auto := false
@@ -368,12 +378,18 @@ func (a *App) PrepareSend(ctx context.Context, server, session, to, text string)
 	for k, p := range a.pending {
 		if a.now().After(p.Expires) {
 			delete(a.pending, k)
+			a.dropPending(p)
 		}
 	}
-	a.pending[code] = pendingSend{Server: server, Session: session, ChatID: chatID, Text: text, Cold: cold, Expires: exp}
+	a.pending[code] = pendingSend{Server: server, Session: session, ChatID: chatID, Text: text, Cold: cold, Expires: exp, File: file}
 	a.mu.Unlock()
 
+	var info *FileInfo
+	if file != nil {
+		info = &FileInfo{Name: file.Name, Mimetype: file.Mimetype, Size: file.Size}
+	}
 	return &SendPreview{
+		File:        info,
 		ConfirmCode: code, Server: server, Session: session, To: chatID, Text: text, Cold: cold,
 		ExpiresAt: exp.Format(time.RFC3339),
 		Note:      autoNote(auto, server, session) + note + " Tampilkan pratinjau ini ke pemilik dan kirim hanya setelah pemilik setuju.",
@@ -388,6 +404,10 @@ func (a *App) ConfirmSend(ctx context.Context, code string) (*waha.Message, *pen
 		delete(a.pending, code)
 	}
 	a.mu.Unlock()
+	if ok {
+		// File sementara selalu dibuang; yang terkirim sudah dipindah keepFile.
+		defer a.dropPending(p)
+	}
 	if !ok || a.now().After(p.Expires) {
 		return nil, nil, errors.New("kode konfirmasi tidak dikenal atau kedaluwarsa; siapkan ulang pesannya")
 	}
@@ -400,8 +420,19 @@ func (a *App) ConfirmSend(ctx context.Context, code string) (*waha.Message, *pen
 	if err != nil {
 		return nil, nil, err
 	}
-	msg, err := c.SendText(ctx, p.Session, p.ChatID, p.Text)
-	if err != nil {
+	var msg *waha.Message
+	var keepErr error
+	if p.File != nil {
+		if msg, err = a.sendPendingFile(ctx, c, p); err != nil {
+			return nil, nil, sendFileError(err)
+		}
+		// Sudah terkirim: pencatatan tidak boleh batal karena browser ditutup.
+		ctx = context.WithoutCancel(ctx)
+		if msg.ID == "" {
+			msg.ID = "lokal-" + p.File.ID
+		}
+		keepErr = a.keepFile(ctx, p, msg)
+	} else if msg, err = c.SendText(ctx, p.Session, p.ChatID, p.Text); err != nil {
 		return nil, nil, err
 	}
 	a.recordSent(ctx, p, msg)
@@ -413,6 +444,10 @@ func (a *App) ConfirmSend(ctx context.Context, code string) (*waha.Message, *pen
 	}
 	if err := a.Store.RecordSend(ctx, p.Server, p.Session, p.ChatID, p.Cold, a.now()); err != nil {
 		return msg, &p, fmt.Errorf("terkirim, tapi gagal dicatat: %w", err)
+	}
+	if keepErr != nil {
+		slog.Warn("file terkirim tapi gagal disimpan", "error", keepErr)
+		return msg, &p, fmt.Errorf("terkirim, tapi file tidak tersimpan di riwayat: %w", keepErr)
 	}
 	return msg, &p, nil
 }

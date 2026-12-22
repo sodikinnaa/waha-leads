@@ -56,6 +56,10 @@ Admin: `create_session` (buat nomor baru + QR), `get_qr`, `restart_session`, `se
 
 Status leads: `belum_dichat`, `sudah_dichat`, `membalas`, `minat`, `tidak_minat`, `deal`. Webhook otomatis menaikkan status jadi `sudah_dichat` saat kamu mengirim, dan `membalas` saat leads membalas. Nomor asing yang mengirim pesan otomatis jadi leads baru dengan sumber `whatsapp_masuk`.
 
+## Kirim file
+
+Di dashboard, halaman Chat: tombol lampiran, tarik-lepas, atau tempel. JPG, PNG, atau PDF, maksimal 16 MB, satu file per pesan. Ada pratinjau sebelum terkirim, dan jeda kontak baru berlaku sama seperti teks. File yang terkirim disimpan di `media/` di sebelah database (ikut dibackup bersama folder `data/`) dan tidak dihapus otomatis. Kirim file lewat MCP dan auto kirim belum ada.
+
 ## Menjalankan di server (production)
 
 Di VPS Ubuntu, arahkan dulu domain (A record) ke IP VPS, lalu:
@@ -96,6 +100,8 @@ Tanpa `PUBLIC_URL`, sesi baru tidak dipasangi webhook, jadi chat masuk tidak ter
 - `POST /api/admin/logout`
 - `GET /api/servers`, `POST /api/servers` `{"name","url","api_key","force"}`, `PUT /api/servers/{name}` `{"url","api_key"?,"force"}`, `DELETE /api/servers/{name}`
 - `GET /api/accounts`
+- `POST /api/files/prepare` (multipart: `file`, `to`, `caption`, `server`, `session`) → pratinjau, lalu `POST /api/messages/confirm` atau `/api/messages/cancel` `{"confirm_code"}`
+- `GET /api/files/{id}`: unduh file yang pernah dikirim
 - `GET /api/leads?status=&q=`, `GET /api/leads/counts`, `GET /api/leads/{id}`
 - `PATCH /api/leads/{id}` `{"status","next_followup","note","name"}`
 - `POST /api/leads/import` `{"csv","source"}`

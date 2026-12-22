@@ -51,6 +51,8 @@ type InboxMessage struct {
 	Body     string `json:"body"`
 	TS       int64  `json:"ts"`
 	HasMedia bool   `json:"has_media"`
+	// File: lampiran yang kita kirim lewat sistem ini (bisa dibuka lagi).
+	File *store.Attachment `json:"file,omitempty"`
 }
 
 type inboxCache struct {
@@ -273,6 +275,21 @@ func (a *App) InboxMessages(ctx context.Context, server, session, chat string, l
 	for i := len(msgs) - 1; i >= 0; i-- { // WAHA: terbaru dulu
 		m := msgs[i]
 		out = append(out, InboxMessage{ID: m.ID, FromMe: m.FromMe, Body: m.Body, TS: m.Timestamp, HasMedia: m.HasMedia})
+	}
+	var keys []string
+	for _, m := range out {
+		if m.FromMe {
+			keys = append(keys, waha.MessageKey(m.ID))
+		}
+	}
+	files, err := a.Store.AttachmentsByKey(ctx, acc.Server, acc.Session, keys)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i := range out {
+		if f := files[waha.MessageKey(out[i].ID)]; f != nil && out[i].FromMe {
+			out[i].File, out[i].HasMedia = f, true
+		}
 	}
 	var lead *store.Lead
 	if n := a.chatPhone(ctx, c, acc.Server, acc.Session, chatID); n != "" {

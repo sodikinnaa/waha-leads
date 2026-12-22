@@ -118,6 +118,7 @@ func Handler(a *app.App) http.Handler {
 	registerAutoSend(mux, a, adminOnly)
 	registerStats(mux, a, adminOnly)
 	registerInbox(mux, a, adminOnly)
+	registerFiles(mux, a, adminOnly)
 	mux.Handle("POST /api/admin/logout", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		_ = a.Store.DeleteAdminSession(r.Context(), bearer(r))
 		w.WriteHeader(http.StatusNoContent)
@@ -393,6 +394,8 @@ func Handler(a *app.App) http.Handler {
 		out := map[string]any{"sent": true, "server": p.Server, "session": p.Session, "to": p.ChatID, "message_id": msg.ID}
 		if err != nil {
 			out["warning"] = err.Error()
+		} else if f := p.Attachment(); f != nil {
+			out["file"] = f
 		}
 		writeJSON(w, http.StatusOK, out)
 	}))

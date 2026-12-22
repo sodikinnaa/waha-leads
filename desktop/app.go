@@ -154,13 +154,21 @@ type Lead struct {
 	WACheckedAt    int64  `json:"wa_checked_at,omitempty"`
 }
 
+type Attachment struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Mimetype string `json:"mimetype"`
+	Size     int64  `json:"size"`
+}
+
 type Message struct {
-	Server  string `json:"server"`
-	Session string `json:"session"`
-	ChatID  string `json:"chat_id"`
-	FromMe  bool   `json:"from_me"`
-	Body    string `json:"body"`
-	TS      int64  `json:"ts"`
+	File    *Attachment `json:"file,omitempty"`
+	Server  string      `json:"server"`
+	Session string      `json:"session"`
+	ChatID  string      `json:"chat_id"`
+	FromMe  bool        `json:"from_me"`
+	Body    string      `json:"body"`
+	TS      int64       `json:"ts"`
 }
 
 type LeadDetail struct {
@@ -339,14 +347,17 @@ type SendPreview struct {
 	Cold        bool   `json:"cold"`
 	ExpiresAt   string `json:"expires_at"`
 	Note        string `json:"note"`
+	// File: terisi kalau yang akan dikirim lampiran (Text = caption).
+	File *Attachment `json:"file,omitempty"`
 }
 
 type SendResult struct {
-	Sent    bool   `json:"sent"`
-	Server  string `json:"server"`
-	Session string `json:"session"`
-	To      string `json:"to"`
-	Warning string `json:"warning,omitempty"`
+	Sent    bool        `json:"sent"`
+	Server  string      `json:"server"`
+	Session string      `json:"session"`
+	To      string      `json:"to"`
+	Warning string      `json:"warning,omitempty"`
+	File    *Attachment `json:"file,omitempty"`
 }
 
 func (a *App) PrepareMessage(to, text, server, session string) (*SendPreview, error) {
@@ -357,7 +368,13 @@ func (a *App) PrepareMessage(to, text, server, session string) (*SendPreview, er
 
 func (a *App) ConfirmMessage(code string) (*SendResult, error) {
 	var out SendResult
-	return &out, a.call(http.MethodPost, "/api/messages/confirm", map[string]string{"confirm_code": code}, &out)
+	// Kirim file bisa lama (unggah ke WhatsApp), jadi batas waktunya longgar.
+	b, _ := json.Marshal(map[string]string{"confirm_code": code})
+	raw, _, err := a.raw(http.MethodPost, "/api/messages/confirm", "application/json", bytes.NewReader(b))
+	if err != nil {
+		return nil, err
+	}
+	return &out, json.Unmarshal(raw, &out)
 }
 
 // ---- Template, auto kirim, cek nomor ----

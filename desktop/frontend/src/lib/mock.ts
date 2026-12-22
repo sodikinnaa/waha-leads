@@ -247,6 +247,8 @@ const matchCandidate = (
 // ---- Halaman Chat (contoh) ----
 const inboxMsgs: Record<string, InboxMessage[]> = {};
 let pendingText = "";
+let pendingFile: { file: File; code: string } | null = null;
+const mockFiles = new Map<string, string>();
 const roomKey = (session: string, chat: string) => session + "|" + chat;
 const strangers: { session: string; chat_id: string; name: string; body: string; ago: number; me: boolean }[] = [
   { session: "nomor1", chat_id: "6281399990001@c.us", name: "Pak Hendra", body: "Mas, jadi ketemu besok jam 10?", ago: 1, me: false },
@@ -432,8 +434,36 @@ export const mockApi: Api = {
       note: cold ? "Kontak ini belum pernah membalas. Setelah terkirim, nomor ini harus menunggu 1h0m0s sebelum chat kontak baru lagi." : "Kontak ini sudah pernah membalas, jadi tidak kena jeda.",
     };
   },
+  PrepareFile: async (to, caption, server, session, file) => {
+    const p = await mockApi.PrepareMessage(to, caption || " .", server, session);
+    pendingFile = { file, code: p.confirm_code };
+    pendingText = pendingText.slice(0, pendingText.indexOf("\n") + 1) + caption;
+    return { ...p, text: caption, file: { name: file.name, mimetype: file.type, size: file.size } };
+  },
+  CancelMessage: async () => {
+    pendingText = "";
+    pendingFile = null;
+  },
+  FileURL: async (id) => mockFiles.get(id) ?? "",
+  SaveFile: async (id, name) => {
+    const a = document.createElement("a");
+    a.href = mockFiles.get(id) ?? "";
+    a.download = name;
+    a.click();
+  },
   ConfirmMessage: async () => {
     await wait(null, 500);
+    if (pendingFile) {
+      const { file } = pendingFile;
+      const f = { id: "f" + Date.now(), name: file.name, mimetype: file.type, size: file.size };
+      mockFiles.set(f.id, URL.createObjectURL(file));
+      const i = pendingText.indexOf("\n");
+      const k = pendingText.slice(0, i);
+      inboxMsgs[k] = [...(inboxMsgs[k] ?? []), { id: "kirim-" + f.id, from_me: true, body: pendingText.slice(i + 1), ts: Math.floor(Date.now() / 1000), has_media: true, file: f }];
+      pendingText = "";
+      pendingFile = null;
+      return { sent: true, server: "vps1", session: "nomor1", to: "", file: f };
+    }
     if (pendingText) {
       const i = pendingText.indexOf("\n");
       const k = pendingText.slice(0, i);
