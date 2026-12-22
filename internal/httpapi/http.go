@@ -2,10 +2,12 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -19,6 +21,7 @@ import (
 	"github.com/sodikinnaa/waha-leads/internal/mcptools"
 	"github.com/sodikinnaa/waha-leads/internal/store"
 	"github.com/sodikinnaa/waha-leads/internal/waha"
+	"github.com/sodikinnaa/waha-leads/internal/webui"
 )
 
 func Handler(a *app.App) http.Handler {
@@ -35,6 +38,11 @@ func Handler(a *app.App) http.Handler {
 	admin := server.NewStreamableHTTPServer(mcptools.NewServer(a, true),
 		append(mcpOpts, server.WithEndpointPath("/mcp/admin"), server.WithStateLess(true))...)
 
+	// Halaman status; hanya tepat "/", path lain tetap 404.
+	mux.HandleFunc("GET /{$}", home)
+	// Dashboard admin (SPA). "/dashboard" dialihkan mux ke "/dashboard/".
+	mux.Handle("GET "+webui.Prefix, webui.Handler())
+
 	// Token harian TIDAK bisa membuka /mcp/admin.
 	mux.Handle("/mcp", requireBearer(func(r *http.Request, tok string) bool {
 		return eq(tok, a.Cfg.MCPToken) || eq(tok, a.Cfg.MCPAdminToken)
@@ -42,6 +50,21 @@ func Handler(a *app.App) http.Handler {
 	mux.Handle("/mcp/admin", requireBearer(func(r *http.Request, tok string) bool {
 		return eq(tok, a.Cfg.MCPAdminToken) || a.Store.ValidAdminSession(r.Context(), tok)
 	}, admin))
+
+	// Untuk connector claude.ai (Settings > Connectors), yang tidak bisa
+	// mengirim header Authorization: token ada di path URL. Token salah = 404
+	// (bukan 401) supaya klien tidak mencoba login OAuth.
+	inPath := func(token func() string, h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !eq(r.PathValue("token"), token()) {
+				http.NotFound(w, r)
+				return
+			}
+			h.ServeHTTP(w, r)
+		})
+	}
+	mux.Handle("/mcp/k/{token}", inPath(func() string { return a.Cfg.MCPToken }, daily))
+	mux.Handle("/mcp/admin/k/{token}", inPath(func() string { return a.Cfg.MCPAdminToken }, admin))
 
 	mux.HandleFunc("POST /webhook/waha/{server}", func(w http.ResponseWriter, r *http.Request) {
 		if !eq(r.URL.Query().Get("secret"), a.Cfg.WebhookSecret) {
@@ -92,6 +115,9 @@ func Handler(a *app.App) http.Handler {
 	adminOnly := func(h http.HandlerFunc) http.Handler {
 		return requireBearer(func(r *http.Request, tok string) bool { return a.Store.ValidAdminSession(r.Context(), tok) }, h)
 	}
+	registerAutoSend(mux, a, adminOnly)
+	registerStats(mux, a, adminOnly)
+	registerInbox(mux, a, adminOnly)
 	mux.Handle("POST /api/admin/logout", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		_ = a.Store.DeleteAdminSession(r.Context(), bearer(r))
 		w.WriteHeader(http.StatusNoContent)
@@ -100,12 +126,29 @@ func Handler(a *app.App) http.Handler {
 		writeJSON(w, http.StatusOK, a.Accounts(r.Context()))
 	}))
 	mux.Handle("GET /api/leads", adminOnly(func(w http.ResponseWriter, r *http.Request) {
-		list, err := a.Store.ListLeads(r.Context(), r.URL.Query().Get("status"), r.URL.Query().Get("q"), 500)
+		q := r.URL.Query()
+		f := store.LeadFilter{
+			Status: q.Get("status"), Q: q.Get("q"), Account: accountQuery(r), WACheck: q.Get("wa_check"), Label: q.Get("label"),
+		}
+		// has_draft: "true" sudah dipasangi pesan auto kirim, "false" belum.
+		if v := q.Get("has_draft"); v == "true" || v == "false" {
+			b := v == "true"
+			f.HasDraft = &b
+		}
+		list, err := a.Store.ListLeads(r.Context(), f, 500)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
 		writeJSON(w, http.StatusOK, list)
+	}))
+	mux.Handle("GET /api/leads/labels", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		c, err := a.Store.CountByLabel(r.Context())
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, c)
 	}))
 	mux.Handle("GET /api/leads/counts", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		c, err := a.Store.CountByStatus(r.Context())
@@ -126,12 +169,24 @@ func Handler(a *app.App) http.Handler {
 			writeErr(w, err)
 			return
 		}
+		// Tarik riwayat dari WAHA dulu supaya chat keluar ikut tampil.
+		// Gagal (WAHA mati/lambat) tidak menghalangi panel terbuka.
+		syncErr := ""
+		sctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		if err := a.SyncLeadChat(sctx, l); err != nil {
+			slog.Warn("sinkron riwayat chat gagal", "lead", id, "error", err)
+			syncErr = err.Error()
+		}
+		cancel()
+		if nl, err := a.Store.GetLead(r.Context(), id); err == nil {
+			l = nl
+		}
 		msgs, err := a.Store.LeadMessages(r.Context(), id, 100)
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"lead": l, "messages": msgs})
+		writeJSON(w, http.StatusOK, map[string]any{"lead": l, "messages": msgs, "sync_error": syncErr})
 	}))
 	mux.Handle("PATCH /api/leads/{id}", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -144,14 +199,27 @@ func Handler(a *app.App) http.Handler {
 			NextFollowup *string `json:"next_followup"`
 			Note         *string `json:"note"`
 			Name         *string `json:"name"`
+			Label        *string `json:"label"`
+			// Nomor WA yang memegang leads; keduanya "" = kosongkan.
+			WAServer  *string `json:"wa_server"`
+			WASession *string `json:"wa_session"`
+			// Pesan auto kirim; "" = keluarkan dari antrian.
+			Draft *string `json:"draft"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body tidak valid"})
 			return
 		}
-		l, err := a.Store.UpdateLead(r.Context(), id, store.LeadUpdate{
-			Status: in.Status, NextFollowup: in.NextFollowup, AppendNote: in.Note, Name: in.Name,
-		})
+		u := store.LeadUpdate{Status: in.Status, NextFollowup: in.NextFollowup, AppendNote: in.Note, Name: in.Name, Draft: in.Draft, Category: in.Label}
+		if in.WAServer != nil || in.WASession != nil {
+			acc, err := a.LeadAccount(deref(in.WAServer), deref(in.WASession))
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			u.Account = &acc
+		}
+		l, err := a.Store.UpdateLead(r.Context(), id, u)
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -172,24 +240,44 @@ func Handler(a *app.App) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		res, err := a.Store.ImportLeads(r.Context(), leads)
+		res, warn, err := a.ImportLeads(r.Context(), leads)
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"inserted": res.Inserted, "duplicates": res.Duplicates, "invalid": invalid})
+		writeJSON(w, http.StatusOK, map[string]any{"inserted": res.Inserted, "duplicates": res.Duplicates, "updated": res.Updated, "invalid": append(invalid, warn...)})
 	}))
 	mux.Handle("GET /api/followups", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		until := r.URL.Query().Get("until")
 		if until == "" {
 			until = time.Now().In(mcptools.Jakarta).Format("2006-01-02")
 		}
-		list, err := a.Store.ListFollowups(r.Context(), until, 500)
+		list, err := a.Store.ListFollowups(r.Context(), until, accountQuery(r), 500)
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"until": until, "leads": list})
+	}))
+
+	// Info koneksi MCP untuk halaman "Akses MCP". Hanya admin; sesi admin
+	// sendiri sudah bisa membuka /mcp/admin, jadi ini bukan tambahan hak.
+	mux.Handle("GET /api/mcp", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		base := a.Cfg.PublicURL
+		if base == "" {
+			scheme := "https"
+			if r.TLS == nil && r.Header.Get("X-Forwarded-Proto") == "" {
+				scheme = "http"
+			}
+			base = scheme + "://" + r.Host
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, map[string]any{
+			"endpoints": []map[string]string{
+				{"kind": "daily", "url": base + "/mcp", "token": a.Cfg.MCPToken, "connector_url": base + "/mcp/k/" + a.Cfg.MCPToken},
+				{"kind": "admin", "url": base + "/mcp/admin", "token": a.Cfg.MCPAdminToken, "connector_url": base + "/mcp/admin/k/" + a.Cfg.MCPAdminToken},
+			},
+		})
 	}))
 
 	// Server WAHA
@@ -274,6 +362,57 @@ func Handler(a *app.App) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, qr)
 	}))
+	// Kirim pesan dari dashboard: dua langkah seperti send_message di MCP
+	// (pratinjau + kode konfirmasi), dengan jeda kontak dingin yang sama.
+	mux.Handle("POST /api/messages/prepare", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ To, Text, Server, Session string }
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body tidak valid"})
+			return
+		}
+		prev, err := a.PrepareSend(r.Context(), in.Server, in.Session, in.To, in.Text)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, prev)
+	}))
+	mux.Handle("POST /api/messages/confirm", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Code string `json:"confirm_code"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body tidak valid"})
+			return
+		}
+		msg, p, err := a.ConfirmSend(r.Context(), strings.TrimSpace(in.Code))
+		if err != nil && msg == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		out := map[string]any{"sent": true, "server": p.Server, "session": p.Session, "to": p.ChatID, "message_id": msg.ID}
+		if err != nil {
+			out["warning"] = err.Error()
+		}
+		writeJSON(w, http.StatusOK, out)
+	}))
+
+	// Pasang / lepas webhook sistem ini di satu sesi. Lebih spesifik dari {action}.
+	mux.Handle("POST /api/sessions/{server}/{session}/webhook", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			On bool `json:"on"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body tidak valid"})
+			return
+		}
+		st, err := a.SetWebhook(r.Context(), r.PathValue("server"), r.PathValue("session"), in.On)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"webhook": st})
+	}))
 	mux.Handle("POST /api/sessions/{server}/{session}/{action}", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		_, c, err := a.Client(r.PathValue("server"))
 		if err != nil {
@@ -342,6 +481,19 @@ func validSessionName(s string) bool {
 		}
 	}
 	return true
+}
+
+// accountQuery: filter nomor WA dari ?server=&session= (session "-" = belum dipegang).
+func accountQuery(r *http.Request) store.Account {
+	q := r.URL.Query()
+	return store.Account{Server: strings.TrimSpace(q.Get("server")), Session: strings.TrimSpace(q.Get("session"))}
+}
+
+func deref(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

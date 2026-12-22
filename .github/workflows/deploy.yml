@@ -1,74 +1,122 @@
-name: Deploy
+name: deploy
 
-# Jalan otomatis setelah CI hijau di main. Hanya container `app` yang dibangun
-# ulang; WAHA dan Caddy tidak disentuh, jadi sesi WhatsApp tetap login.
+# Build binary statis lalu unggah ke VPS lewat SSH. Server tidak perlu Go/Docker.
 on:
-  workflow_run:
-    workflows: [CI]
+  push:
     branches: [main]
-    types: [completed]
+  # PR hanya menjalankan vet + test; deploy hanya setelah merge ke main.
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
-  group: deploy
-  cancel-in-progress: false
-
-permissions:
-  contents: read
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'deploy-production' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Sidik jari host key VPS (publik, bukan rahasia). Mencegah tersambung ke server palsu.
-  HOST_KEY_FINGERPRINT: "SHA256:E/IScHP/eD7Bw1aTQAd+gitx65ZcKTZWl5DJofODuBw"
-  DEPLOY_DIR: "~/waha-leads"
+  APP_DIR: /opt/waha-leads
+  SERVICE: waha-leads
 
 jobs:
-  deploy:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+  test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/frontend/package-lock.json
+      - name: Build dashboard web (React -> internal/webui/dist)
+        working-directory: desktop/frontend
+        run: npm ci --no-audit --no-fund && npm run build:web
+      - run: go vet ./...
+      - run: go test ./...
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/frontend/package-lock.json
+      - name: Build dashboard web (React -> internal/webui/dist)
+        working-directory: desktop/frontend
+        run: npm ci --no-audit --no-fund && npm run build:web
+
+      - name: Build (linux/amd64, tanpa CGO, dashboard ikut ter-embed)
+        run: |
+          test -f internal/webui/dist/index.html
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+            go build -trimpath -ldflags="-s -w" -o server ./cmd/server
+          file server
+
       - name: Siapkan SSH
         env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_PORT: ${{ secrets.VPS_PORT }}
-          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          DEPLOY_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
-          set -euo pipefail
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -t ed25519 -p "${VPS_PORT:-22}" "$VPS_HOST" > ~/.ssh/scanned 2>/dev/null
-          got=$(ssh-keygen -lf ~/.ssh/scanned | awk '{print $2}')
-          if [ "$got" != "$HOST_KEY_FINGERPRINT" ]; then
-            echo "::error::Host key VPS tidak cocok (dapat $got). Deploy dibatalkan."
-            exit 1
-          fi
-          cp ~/.ssh/scanned ~/.ssh/known_hosts
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
 
-      - name: Deploy app
+      - name: Unggah binary
         env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_PORT: ${{ secrets.VPS_PORT }}
-          VPS_USER: ${{ secrets.VPS_USER }}
+          H: ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}
+          P: ${{ secrets.VPS_PORT || '22' }}
         run: |
-          ssh -i ~/.ssh/deploy_key -p "${VPS_PORT:-22}" -o BatchMode=yes \
-            "$VPS_USER@$VPS_HOST" "DEPLOY_DIR=$DEPLOY_DIR bash -s" <<'REMOTE'
+          scp -i ~/.ssh/id_deploy -P "$P" -o IdentitiesOnly=yes \
+            server "$H:$APP_DIR/server.new"
+
+      - name: Ganti binary, restart, cek, rollback kalau gagal
+        env:
+          H: ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}
+          P: ${{ secrets.VPS_PORT || '22' }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "$P" -o IdentitiesOnly=yes "$H" \
+            APP_DIR="$APP_DIR" SERVICE="$SERVICE" SHA="$GITHUB_SHA" 'bash -s' <<'EOF'
           set -euo pipefail
-          cd "${DEPLOY_DIR/#\~/$HOME}"
-          git pull --ff-only
-          dc="docker compose -f docker-compose.prod.yml"
-          # --no-deps: hanya app, WAHA dan Caddy tidak ikut restart.
-          $dc up -d --build --no-deps app
-          # Tunggu app sehat (maks ~60 detik).
-          for i in $(seq 1 30); do
-            if $dc exec -T app wget -qO- http://localhost:8080/healthz 2>/dev/null | grep -q ok; then
-              echo "app sehat setelah $((i*2)) detik"
-              docker image prune -f >/dev/null
-              exit 0
-            fi
-            sleep 2
+          cd "$APP_DIR"
+          chmod 755 server.new
+          [ -f server ] && cp -f server server.prev
+          mv -f server.new server          # atomik, satu filesystem
+          echo "$SHA" > VERSION
+
+          sudo systemctl restart "$SERVICE"
+
+          # /mcp tanpa token membalas 401 kalau backend hidup.
+          for i in $(seq 1 20); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/mcp || true)
+            if [ "$code" = "401" ]; then echo "OK: backend hidup (commit $SHA)"; exit 0; fi
+            sleep 1
           done
-          echo "app tidak sehat; log terakhir:"
-          $dc logs --tail 40 app
+
+          echo "GAGAL: backend tidak sehat, rollback ke binary sebelumnya" >&2
+          sudo journalctl -u "$SERVICE" -n 30 --no-pager >&2 || true
+          if [ -f server.prev ]; then
+            mv -f server.prev server
+            sudo systemctl restart "$SERVICE"
+          fi
           exit 1
-          REMOTE
+          EOF
+
+      - name: Cek dari luar (HTTPS lewat Caddy)
+        run: |
+          code=$(curl -s -o /dev/null -m 20 -w '%{http_code}' https://leads.siapdigital.id/mcp)
+          echo "HTTPS /mcp -> $code"
+          [ "$code" = "401" ]
+          dash=$(curl -s -o /dev/null -m 20 -w '%{http_code}' https://leads.siapdigital.id/dashboard/)
+          echo "HTTPS /dashboard/ -> $dash"
+          [ "$dash" = "200" ]

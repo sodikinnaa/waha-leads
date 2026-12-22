@@ -8,7 +8,38 @@ import { api, type Account, type QR } from "@/lib/api";
 import { useGuard } from "@/lib/session";
 import { formatPhone } from "@/lib/utils";
 
-type Pending = { account: Account; action: "stop" | "logout" };
+type Pending = { account: Account; action: "stop" | "logout" | "webhook-on" | "webhook-off" };
+
+const WEBHOOK: Record<string, { label: string; cls: string; title: string }> = {
+  on: { label: "Terpasang", cls: "text-accent", title: "Chat nomor ini tercatat sebagai leads." },
+  off: { label: "Belum", cls: "text-ink-3", title: "Chat nomor ini belum tercatat. Pasang webhook kalau nomor ini untuk leads." },
+  outdated: { label: "Perlu diperbarui", cls: "text-warn", title: "Webhook terpasang dengan alamat/rahasia lama; chat bisa tidak tercatat." },
+  unknown: { label: "Tidak diketahui", cls: "text-ink-3", title: "Config sesi tidak bisa dibaca dari WAHA." },
+};
+
+const CONFIRM: Record<Pending["action"], { title: (s: string) => string; description: string; button: string }> = {
+  logout: {
+    title: (s) => `Logout ${s}?`,
+    description: "Nomor ini dikeluarkan dari WAHA. Untuk memakainya lagi, kamu harus scan QR ulang dari HP.",
+    button: "Logout",
+  },
+  stop: {
+    title: (s) => `Matikan ${s}?`,
+    description: "Nomor berhenti menerima dan mengirim pesan sampai dinyalakan lagi. Login WhatsApp tetap tersimpan.",
+    button: "Matikan",
+  },
+  "webhook-on": {
+    title: (s) => `Pasang webhook di ${s}?`,
+    description:
+      "Mulai sekarang chat masuk dan keluar nomor ini tercatat, dan nomor asing yang chat otomatis jadi leads. Pasang hanya di nomor untuk leads. Webhook aplikasi lain di nomor ini tidak diubah. WAHA akan me-restart sesi sebentar (login tetap tersimpan).",
+    button: "Pasang webhook",
+  },
+  "webhook-off": {
+    title: (s) => `Lepas webhook dari ${s}?`,
+    description: "Chat nomor ini berhenti tercatat di sistem leads. Data yang sudah tercatat tetap ada. WAHA akan me-restart sesi sebentar.",
+    button: "Lepas webhook",
+  },
+};
 
 export function AccountsPage({ onGoServers }: { onGoServers: () => void }) {
   const guard = useGuard();
@@ -38,7 +69,11 @@ export function AccountsPage({ onGoServers }: { onGoServers: () => void }) {
   async function act(a: Account, action: string) {
     setBusy(a.server + "/" + a.session);
     try {
-      await guard(api.SessionAction(a.server, a.session, action));
+      if (action === "webhook-on" || action === "webhook-off") {
+        await guard(api.SetWebhook(a.server, a.session, action === "webhook-on"));
+      } else {
+        await guard(api.SessionAction(a.server, a.session, action));
+      }
       await load();
     } catch (e) {
       setError(String(e));
@@ -77,6 +112,7 @@ export function AccountsPage({ onGoServers }: { onGoServers: () => void }) {
               <th className="w-32 px-2 py-1.5 font-medium">Sesi</th>
               <th className="px-2 py-1.5 font-medium">Nomor</th>
               <th className="w-36 px-2 py-1.5 font-medium">Status</th>
+              <th className="w-[230px] px-2 py-1.5 font-medium">Webhook leads</th>
               <th className="w-[260px] px-4 py-1.5" />
             </tr>
           </thead>
@@ -85,7 +121,7 @@ export function AccountsPage({ onGoServers }: { onGoServers: () => void }) {
               a.error ? (
                 <tr key={a.server} className="border-b border-line/70">
                   <td className="px-4 py-2 font-medium">{a.server}</td>
-                  <td colSpan={4} className="px-2 py-2 text-danger">
+                  <td colSpan={5} className="px-2 py-2 text-danger">
                     Server tidak bisa dihubungi: {a.error}
                   </td>
                 </tr>
@@ -105,6 +141,22 @@ export function AccountsPage({ onGoServers }: { onGoServers: () => void }) {
                   </td>
                   <td className="px-2 py-2">
                     <SessionStatus status={a.status} />
+                  </td>
+                  <td className="px-2 py-1.5">
+                    <div className="flex items-center gap-2">
+                      <span className={WEBHOOK[a.webhook ?? "unknown"].cls} title={WEBHOOK[a.webhook ?? "unknown"].title}>
+                        {WEBHOOK[a.webhook ?? "unknown"].label}
+                      </span>
+                      {a.webhook === "on" ? (
+                        <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => setConfirm({ account: a, action: "webhook-off" })}>
+                          Lepas
+                        </Button>
+                      ) : a.webhook !== "unknown" ? (
+                        <Button size="sm" disabled={!!busy} onClick={() => setConfirm({ account: a, action: "webhook-on" })}>
+                          {a.webhook === "outdated" ? "Perbarui" : "Pasang"}
+                        </Button>
+                      ) : null}
+                    </div>
                   </td>
                   <td className="px-4 py-1.5">
                     <div className="flex justify-end gap-1">
@@ -162,25 +214,21 @@ export function AccountsPage({ onGoServers }: { onGoServers: () => void }) {
       <Dialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
         {confirm && (
           <DialogContent
-            title={confirm.action === "logout" ? `Logout ${confirm.account.session}?` : `Matikan ${confirm.account.session}?`}
-            description={
-              confirm.action === "logout"
-                ? "Nomor ini dikeluarkan dari WAHA. Untuk memakainya lagi, kamu harus scan QR ulang dari HP."
-                : "Nomor berhenti menerima dan mengirim pesan sampai dinyalakan lagi. Login WhatsApp tetap tersimpan."
-            }
+            title={CONFIRM[confirm.action].title(confirm.account.session)}
+            description={CONFIRM[confirm.action].description}
           >
             <div className="flex justify-end gap-2">
               <DialogClose asChild>
                 <Button>Batal</Button>
               </DialogClose>
               <Button
-                variant="danger"
+                variant={confirm.action === "webhook-on" ? "primary" : "danger"}
                 onClick={() => {
                   act(confirm.account, confirm.action);
                   setConfirm(null);
                 }}
               >
-                {confirm.action === "logout" ? "Logout" : "Matikan"}
+                {CONFIRM[confirm.action].button}
               </Button>
             </div>
           </DialogContent>

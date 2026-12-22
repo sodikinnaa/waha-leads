@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
-import { api, errorText, isMock } from "@/lib/api";
+import { api, errorText, isMock, isWeb } from "@/lib/api";
 
 export function LoginPage({ onLogin, notice }: { onLogin: () => void; notice?: string }) {
   const [baseUrl, setBaseUrl] = useState("");
@@ -42,10 +42,12 @@ export function LoginPage({ onLogin, notice }: { onLogin: () => void; notice?: s
         </div>
         {notice && <p className="mb-4 rounded-md bg-warn-soft px-3 py-2 text-warn">{notice}</p>}
         <div className="space-y-3">
-          <div>
-            <Label htmlFor="url">Alamat server</Label>
-            <Input id="url" placeholder="https://leads.siapdigital.id" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
-          </div>
+          {!isWeb && (
+            <div>
+              <Label htmlFor="url">Alamat server</Label>
+              <Input id="url" placeholder="https://leads.siapdigital.id" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
+            </div>
+          )}
           <div>
             <Label htmlFor="user">Username</Label>
             <Input id="user" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} />

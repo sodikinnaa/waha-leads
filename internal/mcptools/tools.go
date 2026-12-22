@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -43,6 +44,16 @@ func errResult(err error) (*mcp.CallToolResult, error) {
 	return mcp.NewToolResultError(err.Error()), nil
 }
 
+// Filter nomor WA pemegang leads, dipakai list_leads dan list_followups.
+var (
+	accServer  = mcp.WithString("server", mcp.Description("Opsional: server nomor WA pemegang leads."))
+	accSession = mcp.WithString("session", mcp.Description("Opsional: sesi nomor WA pemegang leads (lihat list_accounts). \"-\" = belum dipegang."))
+)
+
+func accountArg(req mcp.CallToolRequest) store.Account {
+	return store.Account{Server: strings.TrimSpace(req.GetString("server", "")), Session: strings.TrimSpace(req.GetString("session", ""))}
+}
+
 var (
 	optServer  = mcp.WithString("server", mcp.Description("Nama server WAHA dari config. Boleh kosong kalau hanya ada satu server."))
 	optSession = func(desc string) mcp.ToolOption {
@@ -55,14 +66,19 @@ func NewServer(a *app.App, admin bool) *server.MCPServer {
 	name := "waha-leads"
 	instr := "Akses WhatsApp (lewat WAHA) dan database leads milik Siap Digital. " +
 		"Membaca boleh langsung. Untuk kirim pesan: panggil send_message tanpa confirm_code, tunjukkan pratinjaunya ke pemilik, " +
-		"dan panggil lagi dengan confirm_code hanya setelah pemilik setuju."
+		"dan panggil lagi dengan confirm_code hanya setelah pemilik setuju. " +
+		"Ada beberapa nomor WhatsApp; tiap leads mencatat nomor yang memegangnya (wa_server/wa_session), jadi follow up sebaiknya dari nomor itu. " +
+		"Auto kirim (rotator) diatur pemilik dari dashboard; lewat MCP hanya bisa dilihat: autosend_status (nomor & antrian), list_templates, " +
+		"list_leads ada_pesan=true (leads yang sudah dipasangi pesan). check_numbers mengecek nomor terdaftar di WhatsApp."
 	if admin {
 		name = "waha-leads-admin"
-		instr += " Tools admin (create_session, get_qr, restart_session, stop_session) mengubah nomor yang tersambung; " +
-			"stop_session selalu minta persetujuan pemilik dulu."
+		instr += " Tools admin (create_session, get_qr, restart_session, set_webhook, stop_session) mengubah nomor yang tersambung; " +
+			"set_webhook dan stop_session selalu minta persetujuan pemilik dulu."
 	}
-	s := server.NewMCPServer(name, "0.1.0", server.WithToolCapabilities(false), server.WithInstructions(instr))
+	// Versi = revisi rilis, supaya klien tahu daftar tools mungkin berubah.
+	s := server.NewMCPServer(name, "1.0.0+"+revision, server.WithToolCapabilities(false), server.WithInstructions(instr))
 	registerDaily(s, a)
+	registerAutoSendDaily(s, a)
 	if admin {
 		registerAdmin(s, a)
 	}
@@ -198,12 +214,14 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 	// 6. send_message
 	s.AddTool(mcp.NewTool("send_message",
 		mcp.WithDescription("Kirim pesan teks WhatsApp, dua langkah. Langkah 1: panggil dengan session, to, text TANPA confirm_code; "+
+			"session boleh kosong kalau tujuan adalah leads yang sudah dipegang satu nomor (wa_session), maka dikirim dari nomor itu. "+
 			"pesan belum terkirim, hasilnya pratinjau dan confirm_code. Tunjukkan pratinjau ke pemilik. "+
 			"Langkah 2: setelah pemilik setuju, panggil lagi dengan confirm_code saja. "+
 			"Ke kontak yang belum pernah membalas ada jeda minimal per nomor (default 1 jam)."),
 		mcp.WithString("server", mcp.Description("Nama server; boleh kosong kalau hanya satu.")),
-		mcp.WithString("session", mcp.Description("Langkah 1: nama sesi pengirim.")),
-		mcp.WithString("to", mcp.Description("Langkah 1: nomor tujuan atau chatId.")),
+		mcp.WithString("session", mcp.Description("Langkah 1: nama sesi pengirim. Kosong = nomor yang memegang leads tujuan.")),
+		mcp.WithString("to", mcp.Description("Langkah 1: nomor tujuan atau chatId. Bisa diganti lead_id.")),
+		mcp.WithNumber("lead_id", mcp.Description("Langkah 1: ID leads tujuan (dari list_leads / list_followups), pengganti to.")),
 		mcp.WithString("text", mcp.Description("Langkah 1: isi pesan.")),
 		mcp.WithString("confirm_code", mcp.Description("Langkah 2: kode dari langkah 1, hanya setelah pemilik setuju.")),
 		mcp.WithDestructiveHintAnnotation(false),
@@ -219,8 +237,18 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 			}
 			return jsonResult(out)
 		}
-		prev, err := a.PrepareSend(ctx, req.GetString("server", ""), req.GetString("session", ""),
-			req.GetString("to", ""), req.GetString("text", ""))
+		to := req.GetString("to", "")
+		if id := req.GetInt("lead_id", 0); id > 0 && to == "" {
+			l, err := a.Store.GetLead(ctx, int64(id))
+			if errors.Is(err, store.ErrNotFound) {
+				return errResult(errors.New("leads tidak ditemukan"))
+			}
+			if err != nil {
+				return errResult(err)
+			}
+			to = l.Phone
+		}
+		prev, err := a.PrepareSend(ctx, req.GetString("server", ""), req.GetString("session", ""), to, req.GetString("text", ""))
 		if err != nil {
 			return errResult(err)
 		}
@@ -229,8 +257,9 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 
 	// 7. import_leads
 	s.AddTool(mcp.NewTool("import_leads",
-		mcp.WithDescription("Masukkan daftar leads dari teks CSV dengan baris judul. Kolom dikenali: nama, nomor, kategori, alamat, sumber "+
-			"(juga name/phone/category/address/source). Nomor yang sudah ada dilewati."),
+		mcp.WithDescription("Masukkan daftar leads dari teks CSV dengan baris judul. Kolom dikenali: nama, nomor, label (atau kategori), alamat, sumber. "+
+			"Nomor yang sudah ada tidak ditimpa, tapi label yang masih kosong diisi. Kolom pesan/template diabaikan di MCP "+
+			"(pesan auto kirim dipasang pemilik dari dashboard)."),
 		mcp.WithString("csv", mcp.Required(), mcp.Description("Isi CSV, baris pertama judul kolom.")),
 		mcp.WithString("source", mcp.Description("Sumber default kalau kolom sumber kosong, misalnya google_maps.")),
 	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -238,11 +267,14 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 		if err != nil {
 			return errResult(err)
 		}
-		res, err := a.Store.ImportLeads(ctx, leads)
+		for i := range leads { // pemasangan pesan auto kirim hanya dari dashboard
+			leads[i].Draft, leads[i].TemplateName = "", ""
+		}
+		res, warn, err := a.ImportLeads(ctx, leads)
 		if err != nil {
 			return errResult(err)
 		}
-		return jsonResult(map[string]any{"inserted": res.Inserted, "duplicates": res.Duplicates, "invalid": invalid})
+		return jsonResult(map[string]any{"inserted": res.Inserted, "duplicates": res.Duplicates, "updated": res.Updated, "invalid": append(invalid, warn...)})
 	})
 
 	// 8. get_lead
@@ -268,7 +300,7 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 			}
 			l, err = a.Store.GetLeadByPhone(ctx, n)
 		case req.GetString("search", "") != "":
-			list, err := a.Store.ListLeads(ctx, "", req.GetString("search", ""), 20)
+			list, err := a.Store.ListLeads(ctx, store.LeadFilter{Q: req.GetString("search", "")}, 20)
 			if err != nil {
 				return errResult(err)
 			}
@@ -294,8 +326,10 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 
 	// 9. list_followups
 	s.AddTool(mcp.NewTool("list_followups",
-		mcp.WithDescription("Leads yang jadwal follow up-nya hari ini atau sudah lewat (tanggal WIB), kecuali yang deal atau tidak minat."),
+		mcp.WithDescription("Leads yang jadwal follow up-nya hari ini atau sudah lewat (tanggal WIB), kecuali yang deal atau tidak minat. "+
+			"Tiap leads membawa wa_server/wa_session: nomor WA yang memegangnya. Bisa difilter per nomor."),
 		mcp.WithString("until", mcp.Description("Batas tanggal YYYY-MM-DD, default hari ini.")),
+		accServer, accSession,
 		mcp.WithNumber("limit", mcp.Description("Default 50.")),
 		mcp.WithReadOnlyHintAnnotation(true),
 	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -303,24 +337,107 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 		if until == "" {
 			until = time.Now().In(Jakarta).Format("2006-01-02")
 		}
-		list, err := a.Store.ListFollowups(ctx, until, clamp(req.GetInt("limit", 50), 1, 500))
+		list, err := a.Store.ListFollowups(ctx, until, accountArg(req), clamp(req.GetInt("limit", 50), 1, 500))
 		if err != nil {
 			return errResult(err)
 		}
 		return jsonResult(map[string]any{"until": until, "leads": list})
 	})
 
+	// list_leads
+	s.AddTool(mcp.NewTool("list_leads",
+		mcp.WithDescription("Daftar leads, terbaru diubah dulu. Filter opsional: status, kata kunci nama/nomor, label (bimbel, laundry, ...), status nomor WA (wa_check), dan nomor WA yang memegang "+
+			"(wa_server/wa_session; session \"-\" = belum dipegang nomor mana pun). Hasilnya juga jumlah leads per nomor WA. "+
+			"Untuk tahu nomor HP dari tiap sesi, pakai list_accounts."),
+		mcp.WithString("status", mcp.Enum(store.Statuses...)),
+		mcp.WithString("search", mcp.Description("Potongan nama atau nomor leads.")),
+		accServer, accSession,
+		mcp.WithString("wa_check", mcp.Description("Status nomor WA: ok = valid/terdaftar, invalid = tidak terdaftar, none = belum dicek (cek dengan check_numbers)."),
+			mcp.Enum("ok", "invalid", "none")),
+		mcp.WithString("label", mcp.Description("Label leads (kategori usaha), mis. bimbel, laundry. \"-\" = belum berlabel. Daftar label ada di per_label.")),
+		mcp.WithBoolean("ada_pesan", mcp.Description("true = hanya leads yang sudah dipasangi pesan auto kirim; false = yang belum. Isi pesannya: detail=true atau get_lead.")),
+		mcp.WithNumber("limit", mcp.Description("Default 100, maksimal 500 (detail=true: maksimal 100).")),
+		mcp.WithNumber("offset", mcp.Description("Lewati sekian baris pertama, untuk halaman berikutnya (lihat next_offset).")),
+		mcp.WithBoolean("detail", mcp.Description("true = semua kolom (alamat, catatan, isi pesan, dst.). Default ringkas: "+
+			"id, nama, nomor, label, status, wa_check, pemegang, ada_pesan, follow up. Untuk detail satu leads pakai get_lead.")),
+		mcp.WithReadOnlyHintAnnotation(true),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		f := store.LeadFilter{
+			Status: req.GetString("status", ""), Q: req.GetString("search", ""), Account: accountArg(req),
+			WACheck: req.GetString("wa_check", ""), Label: req.GetString("label", ""),
+		}
+		if v, ok := req.GetArguments()["ada_pesan"].(bool); ok {
+			f.HasDraft = &v
+		}
+		detail := req.GetBool("detail", false)
+		limit := clamp(req.GetInt("limit", 100), 1, 500)
+		if detail && limit > 100 {
+			limit = 100
+		}
+		offset := clamp(req.GetInt("offset", 0), 0, 1<<30)
+		list, err := a.Store.ListLeadsPage(ctx, f, limit, offset)
+		if err != nil {
+			return errResult(err)
+		}
+		total, err := a.Store.CountLeads(ctx, f)
+		if err != nil {
+			return errResult(err)
+		}
+		per, err := a.Store.CountByAccount(ctx)
+		if err != nil {
+			return errResult(err)
+		}
+		labels, err := a.Store.CountByLabel(ctx)
+		if err != nil {
+			return errResult(err)
+		}
+		out := map[string]any{"total": total, "count": len(list), "offset": offset, "per_number": per, "per_label": labels}
+		if next := offset + len(list); next < total {
+			out["next_offset"] = next
+		}
+		if detail {
+			out["leads"] = list
+		} else {
+			rows := make([]compactLead, len(list))
+			for i, l := range list {
+				wc := l.WACheck
+				if wc == "" {
+					wc = "belum"
+				}
+				rows[i] = compactLead{ID: l.ID, Name: l.Name, Phone: l.Phone, Label: l.Category, Status: l.Status,
+					WACheck: wc, Holder: l.WASession, HasDraft: l.Draft != "", Followup: l.NextFollowup}
+			}
+			out["leads"] = rows
+		}
+		return compactJSON(out)
+	})
+
 	// 10. update_lead
 	s.AddTool(mcp.NewTool("update_lead",
-		mcp.WithDescription("Ubah status, catatan, atau tanggal follow up sebuah leads. Status: "+strings.Join(store.Statuses, ", ")+"."),
+		mcp.WithDescription("Ubah status, catatan, tanggal follow up, label, atau nomor WA yang memegang sebuah leads. Status: "+strings.Join(store.Statuses, ", ")+". "+
+			"Nomor WA juga terisi otomatis dari nomor yang terakhir chat dengan leads; isi wa_session untuk membagi leads ke nomor tertentu."),
 		mcp.WithNumber("id", mcp.Required(), mcp.Description("ID leads.")),
 		mcp.WithString("status", mcp.Enum(store.Statuses...)),
 		mcp.WithString("next_followup", mcp.Description("YYYY-MM-DD, atau string kosong untuk menghapus jadwal.")),
 		mcp.WithString("note", mcp.Description("Catatan baru, ditambahkan di bawah catatan lama dengan tanggal.")),
 		mcp.WithString("name", mcp.Description("Ganti nama leads.")),
+		mcp.WithString("label", mcp.Description("Label leads (kategori usaha), mis. bimbel, laundry. String kosong = hapus label.")),
+		mcp.WithString("wa_server", mcp.Description("Server nomor WA pemegang; boleh kosong kalau hanya satu server.")),
+		mcp.WithString("wa_session", mcp.Description("Sesi nomor WA pemegang (lihat list_accounts). String \"-\" = kosongkan.")),
 	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		args := req.GetArguments()
 		var u store.LeadUpdate
+		if v, ok := args["wa_session"].(string); ok && v != "" {
+			srv, _ := args["wa_server"].(string)
+			if v == "-" {
+				srv, v = "", ""
+			}
+			acc, err := a.LeadAccount(srv, v)
+			if err != nil {
+				return errResult(err)
+			}
+			u.Account = &acc
+		}
 		if v, ok := args["status"].(string); ok && v != "" {
 			u.Status = &v
 		}
@@ -332,6 +449,9 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 		}
 		if v, ok := args["name"].(string); ok && v != "" {
 			u.Name = &v
+		}
+		if v, ok := args["label"].(string); ok {
+			u.Category = &v
 		}
 		l, err := a.Store.UpdateLead(ctx, int64(req.GetInt("id", 0)), u)
 		if errors.Is(err, store.ErrNotFound) {
@@ -409,6 +529,36 @@ func registerAdmin(s *server.MCPServer, a *app.App) {
 	})
 
 	// 14. stop_session
+	s.AddTool(mcp.NewTool("set_webhook",
+		mcp.WithDescription("Pasang (on=true) atau lepas (on=false) webhook sistem ini di satu sesi WAHA, supaya chat nomor itu tercatat sebagai leads. "+
+			"Webhook lain di sesi itu dibiarkan. Status webhook tiap sesi ada di list_accounts (webhook: on/off/outdated). "+
+			"Sesi yang sedang jalan akan di-restart WAHA sebentar. Server WAHA bisa dipakai bersama aplikasi lain, jadi pasang hanya di nomor untuk leads. "+
+			"WAJIB minta persetujuan pemilik dulu, lalu panggil dengan confirm=true."),
+		optServer, optSession("Nama sesi."),
+		mcp.WithBoolean("on", mcp.Required(), mcp.Description("true = pasang, false = lepas.")),
+		mcp.WithBoolean("confirm", mcp.Required(), mcp.Description("Harus true, setelah pemilik setuju.")),
+		mcp.WithDestructiveHintAnnotation(false),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		srv, _, err := a.Client(req.GetString("server", ""))
+		if err != nil {
+			return errResult(err)
+		}
+		session, on := req.GetString("session", ""), req.GetBool("on", false)
+		what := "dilepas"
+		if on {
+			what = "dipasang"
+		}
+		if !req.GetBool("confirm", false) {
+			return mcp.NewToolResultText(fmt.Sprintf("Belum dijalankan. Webhook di sesi %s/%s akan %s (sesi di-restart sebentar). "+
+				"Minta persetujuan pemilik, lalu panggil lagi dengan confirm=true.", srv, session, what)), nil
+		}
+		st, err := a.SetWebhook(ctx, srv, session, on)
+		if err != nil {
+			return errResult(err)
+		}
+		return mcp.NewToolResultText(fmt.Sprintf("Webhook di sesi %s/%s %s. Status sekarang: %s.", srv, session, what, st)), nil
+	})
+
 	s.AddTool(mcp.NewTool("stop_session",
 		mcp.WithDescription("Matikan sesi. Dengan logout=true, nomor juga dikeluarkan dari WAHA dan harus scan QR ulang. "+
 			"WAJIB minta persetujuan pemilik dulu, lalu panggil dengan confirm=true."),
@@ -456,7 +606,9 @@ func ParseLeadsCSV(text, defaultSource string) ([]store.Lead, []string, error) {
 	aliases := map[string][]string{
 		"name":     {"nama", "name", "nama_usaha", "nama usaha", "usaha", "bisnis"},
 		"phone":    {"nomor", "phone", "no_hp", "no hp", "telepon", "telp", "whatsapp", "wa", "hp", "nomor_wa"},
-		"category": {"kategori", "category", "jenis"},
+		"category": {"label", "kategori", "category", "jenis"},
+		"draft":    {"pesan", "pesan_wa", "pesan wa", "message", "draft"},
+		"template": {"template", "nama_template", "nama template"},
 		"address":  {"alamat", "address", "lokasi"},
 		"source":   {"sumber", "source"},
 	}
@@ -508,7 +660,7 @@ func ParseLeadsCSV(text, defaultSource string) ([]store.Lead, []string, error) {
 			src = defaultSource
 		}
 		out = append(out, store.Lead{Phone: n, Name: get(rec, "name"), Category: get(rec, "category"),
-			Address: get(rec, "address"), Source: src})
+			Address: get(rec, "address"), Source: src, Draft: get(rec, "draft"), TemplateName: get(rec, "template")})
 	}
 	return out, invalid, nil
 }
@@ -522,3 +674,37 @@ func clamp(v, lo, hi int) int {
 	}
 	return v
 }
+
+// compactLead: baris ringkas list_leads supaya hasil ratusan leads tetap kecil.
+type compactLead struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"nama,omitempty"`
+	Phone    string `json:"nomor"`
+	Label    string `json:"label,omitempty"`
+	Status   string `json:"status"`
+	WACheck  string `json:"wa_check"` // ok / invalid / belum
+	Holder   string `json:"pemegang,omitempty"`
+	HasDraft bool   `json:"ada_pesan,omitempty"`
+	Followup string `json:"follow_up,omitempty"`
+}
+
+// compactJSON seperti jsonResult tapi tanpa indentasi (hasil besar).
+func compactJSON(v any) (*mcp.CallToolResult, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return errResult(err)
+	}
+	return mcp.NewToolResultText(string(b)), nil
+}
+
+// revision: 7 karakter commit build (dari info VCS Go), "dev" kalau tidak ada.
+var revision = func() string {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range bi.Settings {
+			if s.Key == "vcs.revision" && len(s.Value) >= 7 {
+				return s.Value[:7]
+			}
+		}
+	}
+	return "dev"
+}()

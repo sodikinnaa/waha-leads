@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -p . && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:web": "tsc -p . && vite build --mode web --base /dashboard/ --outDir ../../internal/webui/dist --emptyOutDir && touch ../../internal/webui/dist/.gitkeep"
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.2",

@@ -1,17 +1,24 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, isMock } from "@/lib/api";
+import { api, isMock, isWeb } from "@/lib/api";
+import { hasWebSession } from "@/lib/web";
 import { SessionContext } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { AccountsPage } from "@/pages/accounts";
+import { AutoSendPage } from "@/pages/autosend";
+import { ChatPage } from "@/pages/chat";
 import { FollowupsPage } from "@/pages/followups";
 import { LeadsPage } from "@/pages/leads";
 import { LoginPage } from "@/pages/login";
+import { McpPage } from "@/pages/mcp";
 import { ServersPage } from "@/pages/servers";
+import { StatsPage } from "@/pages/stats";
+import { TemplatesPage } from "@/pages/templates";
 
-type Page = "followups" | "leads" | "accounts" | "servers";
+type Page = "stats" | "chat" | "followups" | "leads" | "templates" | "autosend" | "accounts" | "servers" | "mcp";
 
 export default function App() {
-  const [authed, setAuthed] = useState(false);
+  // Web: tetap masuk setelah refresh selama token di sessionStorage masih ada.
+  const [authed, setAuthed] = useState(() => isWeb && hasWebSession());
   const [notice, setNotice] = useState("");
   const [page, setPage] = useState<Page>("followups");
   const [followCount, setFollowCount] = useState<number | null>(null);
@@ -55,8 +62,12 @@ export default function App() {
   }
 
   const nav: { id: Page; label: string; badge?: number | null }[] = [
+    { id: "stats", label: "Ringkasan" },
+    { id: "chat", label: "Chat" },
     { id: "followups", label: "Follow up hari ini", badge: followCount },
     { id: "leads", label: "Leads" },
+    { id: "templates", label: "Template pesan" },
+    { id: "autosend", label: "Auto kirim" },
     { id: "accounts", label: "Nomor WhatsApp" },
   ];
 
@@ -69,7 +80,7 @@ export default function App() {
             <div className="text-ink-3">Admin leads</div>
           </div>
           <nav className="space-y-0.5">
-            {[...nav, { id: "servers" as Page, label: "Server WAHA", badge: null }].map((n) => (
+            {[...nav, { id: "servers" as Page, label: "Server WAHA", badge: null }, { id: "mcp" as Page, label: "Akses MCP", badge: null }].map((n) => (
               <button
                 key={n.id}
                 onClick={() => setPage(n.id)}
@@ -102,10 +113,15 @@ export default function App() {
           </div>
         </aside>
         <main className="min-w-0 flex-1 bg-surface">
+          {page === "stats" && <StatsPage />}
+          {page === "chat" && <ChatPage onGoAccounts={() => setPage("accounts")} />}
           {page === "followups" && <FollowupsPage onCount={setFollowCount} />}
           {page === "leads" && <LeadsPage />}
+          {page === "templates" && <TemplatesPage />}
+          {page === "autosend" && <AutoSendPage />}
           {page === "accounts" && <AccountsPage onGoServers={() => setPage("servers")} />}
           {page === "servers" && <ServersPage onChanged={refreshServers} />}
+          {page === "mcp" && <McpPage />}
         </main>
       </div>
     </SessionContext.Provider>

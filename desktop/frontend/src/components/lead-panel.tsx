@@ -1,31 +1,57 @@
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, STATUSES, type Lead, type LeadDetail, type Status } from "@/lib/api";
+import { api, STATUSES, type Account, type Lead, type LeadDetail, type Status } from "@/lib/api";
+import { accountLabel } from "@/lib/accounts";
+import { useLabels } from "@/lib/labels";
 import { useGuard } from "@/lib/session";
 import { addDays, formatDateTime, formatPhone, todayWIB } from "@/lib/utils";
+import { DraftBox } from "./draft-box";
+import { SendBox } from "./send-box";
 import { Button } from "./ui/button";
 import { Input, Label, NativeSelect, Textarea } from "./ui/input";
 
 /** Panel kanan: detail satu leads, ubah status/jadwal, tambah catatan, riwayat chat. */
-export function LeadPanel({ id, onChanged, onClose }: { id: number; onChanged: (l: Lead) => void; onClose: () => void }) {
+export function LeadPanel({
+  id,
+  accounts,
+  onChanged,
+  onClose,
+  inChat = false,
+}: {
+  id: number;
+  accounts: Account[];
+  onChanged: (l: Lead) => void;
+  onClose: () => void;
+  /** Di halaman Chat: kirim pesan dan riwayat chat sudah ada di tengah. */
+  inChat?: boolean;
+}) {
   const guard = useGuard();
   const [detail, setDetail] = useState<LeadDetail | null>(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [checking, setChecking] = useState(false);
+  const { labels } = useLabels();
+  const [label, setLabel] = useState("");
 
+  // Pindah leads: kosongkan dulu. Muat ulang (setelah kirim pesan): tampilan lama tetap.
   useEffect(() => {
-    let alive = true;
     setDetail(null);
     setError("");
     setNote("");
+  }, [id]);
+  useEffect(() => setLabel(detail?.lead.category ?? ""), [detail?.lead.category]);
+
+  useEffect(() => {
+    let alive = true;
     guard(api.Lead(id))
       .then((d) => alive && setDetail(d))
       .catch((e) => alive && setError(String(e)));
     return () => {
       alive = false;
     };
-  }, [id, guard]);
+  }, [id, guard, reload]);
 
   async function save(patch: Parameters<typeof api.UpdateLead>[1]) {
     setSaving(true);
@@ -46,6 +72,27 @@ export function LeadPanel({ id, onChanged, onClose }: { id: number; onChanged: (
   const l = detail?.lead;
   const today = todayWIB();
 
+  function applyLead(n: Lead) {
+    setDetail((d) => (d ? { ...d, lead: n } : d));
+    onChanged(n);
+  }
+
+  async function checkNumber() {
+    if (!l) return;
+    setChecking(true);
+    setError("");
+    try {
+      const r = await guard(api.CheckNumbers({ lead_ids: [l.id] }));
+      const res = r.results[0];
+      if (res?.status === "error" || res?.status === "format") setError(res.error || "gagal mengecek nomor");
+      else if (res) applyLead({ ...l, wa_check: res.status === "ok" ? "ok" : "invalid" });
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setChecking(false);
+    }
+  }
+
   return (
     <aside className="flex h-full w-[380px] shrink-0 flex-col border-l border-line bg-surface">
       <div className="flex items-start gap-2 border-b border-line px-4 py-3">
@@ -55,6 +102,16 @@ export function LeadPanel({ id, onChanged, onClose }: { id: number; onChanged: (
             <div className="selectable tabular mt-0.5 font-mono text-sm text-ink-2">
               {formatPhone(l.phone)}
               {l.category && <span className="ml-2 font-sans text-ink-3">{l.category}</span>}
+            </div>
+          )}
+          {l && (
+            <div className="mt-1 flex items-center gap-2 text-sm">
+              {l.wa_check === "ok" && <span className="text-accent">✓ Terdaftar di WhatsApp</span>}
+              {l.wa_check === "invalid" && <span className="text-danger">✕ Tidak terdaftar di WhatsApp</span>}
+              {!l.wa_check && <span className="text-ink-3">Nomor belum dicek</span>}
+              <button className="text-ink-2 underline decoration-line-strong underline-offset-2 hover:text-ink disabled:opacity-50" disabled={checking} onClick={checkNumber}>
+                {checking ? "Mengecek…" : l.wa_check ? "Cek ulang" : "Cek nomor"}
+              </button>
             </div>
           )}
         </div>
@@ -92,6 +149,57 @@ export function LeadPanel({ id, onChanged, onClose }: { id: number; onChanged: (
                 disabled={saving}
                 onChange={(e) => save({ next_followup: e.target.value })}
               />
+            </div>
+            <div className="col-span-2">
+              <Label htmlFor="label">Label leads</Label>
+              <form
+                className="flex gap-1.5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (label.trim() !== l.category) save({ label: label.trim() });
+                }}
+              >
+                <Input
+                  id="label"
+                  list="label-options"
+                  placeholder="Contoh: Bimbel, Laundry, Kursus"
+                  value={label}
+                  disabled={saving}
+                  onChange={(e) => setLabel(e.target.value)}
+                  onBlur={() => label.trim() !== l.category && save({ label: label.trim() })}
+                />
+                <datalist id="label-options">
+                  {labels
+                    .filter((x) => x.label)
+                    .map((x) => (
+                      <option key={x.label} value={x.label} />
+                    ))}
+                </datalist>
+              </form>
+            </div>
+            <div className="col-span-2">
+              <Label htmlFor="wa">Dipegang nomor WA</Label>
+              <NativeSelect
+                id="wa"
+                value={l.wa_session ? `${l.wa_server}/${l.wa_session}` : ""}
+                disabled={saving}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  const i = v.indexOf("/");
+                  save(v ? { wa_server: v.slice(0, i), wa_session: v.slice(i + 1) } : { wa_server: "", wa_session: "" });
+                }}
+              >
+                <option value="">Belum dipegang nomor</option>
+                {l.wa_session && !accounts.some((a) => a.server === l.wa_server && a.session === l.wa_session) && (
+                  <option value={`${l.wa_server}/${l.wa_session}`}>{l.wa_session} (tidak aktif)</option>
+                )}
+                {accounts.map((a) => (
+                  <option key={a.server + "/" + a.session} value={`${a.server}/${a.session}`}>
+                    {accountLabel(accounts, a.server, a.session)}
+                  </option>
+                ))}
+              </NativeSelect>
+              <p className="mt-1 text-sm text-ink-3">Terisi otomatis dari nomor yang terakhir chat; ubah untuk membagi leads ke nomor lain.</p>
             </div>
             <div className="col-span-2 -mt-1 flex flex-wrap gap-1">
               {[
@@ -155,31 +263,44 @@ export function LeadPanel({ id, onChanged, onClose }: { id: number; onChanged: (
             )}
           </div>
 
-          <div className="px-4 py-3">
-            <div className="mb-2 text-sm font-medium text-ink-2">Riwayat chat</div>
-            {detail.messages.length === 0 ? (
-              <p className="text-ink-3">Belum ada chat yang tercatat. Chat masuk tercatat otomatis lewat webhook WAHA.</p>
-            ) : (
-              <ol className="selectable space-y-2">
-                {detail.messages.map((m, i) => (
-                  <li key={i} className={m.from_me ? "pl-8" : "pr-8"}>
-                    <div
-                      className={
-                        m.from_me
-                          ? "rounded-md bg-accent-soft px-2.5 py-1.5"
-                          : "rounded-md border border-line bg-paper px-2.5 py-1.5"
-                      }
-                    >
-                      <p className="whitespace-pre-wrap">{m.body || <span className="text-ink-3">[media]</span>}</p>
-                    </div>
-                    <div className={"mt-0.5 text-xs text-ink-3 " + (m.from_me ? "text-right" : "")}>
-                      {m.from_me ? `Saya · ${m.session}` : "Kontak"} · {formatDateTime(m.ts)}
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </div>
+          <DraftBox lead={l} onSaved={applyLead} />
+
+          {!inChat && (
+            <>
+              <SendBox lead={l} accounts={accounts} onSent={() => setReload((n) => n + 1)} />
+
+              <div className="px-4 py-3">
+                <div className="mb-2 text-sm font-medium text-ink-2">Riwayat chat</div>
+                {detail.sync_error && (
+                  <p className="mb-2 rounded-md border border-line bg-paper px-2.5 py-1.5 text-xs text-ink-3">
+                    Riwayat dari WhatsApp belum bisa ditarik: {detail.sync_error}
+                  </p>
+                )}
+                {!detail.messages?.length ? (
+                  <p className="text-ink-3">Belum ada chat yang tercatat untuk leads ini.</p>
+                ) : (
+                  <ol className="selectable space-y-2">
+                    {detail.messages.map((m, i) => (
+                      <li key={i} className={m.from_me ? "pl-8" : "pr-8"}>
+                        <div
+                          className={
+                            m.from_me
+                              ? "rounded-md bg-accent-soft px-2.5 py-1.5"
+                              : "rounded-md border border-line bg-paper px-2.5 py-1.5"
+                          }
+                        >
+                          <p className="whitespace-pre-wrap">{m.body || <span className="text-ink-3">[media]</span>}</p>
+                        </div>
+                        <div className={"mt-0.5 text-xs text-ink-3 " + (m.from_me ? "text-right" : "")}>
+                          {m.from_me ? `Saya · ${m.session}` : "Kontak"} · {formatDateTime(m.ts)}
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            </>
+          )}
         </div>
       )}
     </aside>

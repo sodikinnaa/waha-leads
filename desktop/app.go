@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -130,6 +131,7 @@ type Account struct {
 	Phone    string `json:"phone"`
 	PushName string `json:"push_name"`
 	Error    string `json:"error"`
+	Webhook  string `json:"webhook"`
 }
 
 type Lead struct {
@@ -144,6 +146,12 @@ type Lead struct {
 	NextFollowup   string `json:"next_followup"`
 	LastInboundAt  int64  `json:"last_inbound_at"`
 	LastOutboundAt int64  `json:"last_outbound_at"`
+	WAServer       string `json:"wa_server"`
+	WASession      string `json:"wa_session"`
+	Draft          string `json:"draft,omitempty"`
+	AutoError      string `json:"auto_error,omitempty"`
+	WACheck        string `json:"wa_check,omitempty"`
+	WACheckedAt    int64  `json:"wa_checked_at,omitempty"`
 }
 
 type Message struct {
@@ -158,6 +166,8 @@ type Message struct {
 type LeadDetail struct {
 	Lead     Lead      `json:"lead"`
 	Messages []Message `json:"messages"`
+	// SyncError: alasan riwayat dari WAHA gagal ditarik ("" = berhasil).
+	SyncError string `json:"sync_error"`
 }
 
 type LeadPatch struct {
@@ -165,11 +175,16 @@ type LeadPatch struct {
 	NextFollowup *string `json:"next_followup,omitempty"`
 	Note         *string `json:"note,omitempty"`
 	Name         *string `json:"name,omitempty"`
+	WAServer     *string `json:"wa_server,omitempty"`
+	WASession    *string `json:"wa_session,omitempty"`
+	Draft        *string `json:"draft,omitempty"`
+	Label        *string `json:"label,omitempty"`
 }
 
 type ImportResult struct {
 	Inserted   int      `json:"inserted"`
 	Duplicates int      `json:"duplicates"`
+	Updated    int      `json:"updated"`
 	Invalid    []string `json:"invalid"`
 	FileName   string   `json:"fileName"`
 }
@@ -184,16 +199,21 @@ func (a *App) Accounts() ([]Account, error) {
 	return out, a.call(http.MethodGet, "/api/accounts", nil, &out)
 }
 
-func (a *App) Leads(status, q string) ([]Lead, error) {
+func (a *App) Leads(status, q, server, session, waCheck, label, hasDraft string) ([]Lead, error) {
 	v := url.Values{}
-	if status != "" {
-		v.Set("status", status)
-	}
-	if q != "" {
-		v.Set("q", q)
+	for k, val := range map[string]string{"status": status, "q": q, "server": server, "session": session,
+		"wa_check": waCheck, "label": label, "has_draft": hasDraft} {
+		if val != "" {
+			v.Set(k, val)
+		}
 	}
 	var out []Lead
 	return out, a.call(http.MethodGet, "/api/leads?"+v.Encode(), nil, &out)
+}
+
+func (a *App) Labels() (any, error) {
+	var out any
+	return out, a.call(http.MethodGet, "/api/leads/labels", nil, &out)
 }
 
 func (a *App) Counts() (map[string]int, error) {
@@ -211,11 +231,18 @@ func (a *App) UpdateLead(id int64, p LeadPatch) (*Lead, error) {
 	return &out, a.call(http.MethodPatch, fmt.Sprintf("/api/leads/%d", id), p, &out)
 }
 
-func (a *App) Followups() ([]Lead, error) {
+func (a *App) Followups(server, session string) ([]Lead, error) {
+	v := url.Values{}
+	if server != "" {
+		v.Set("server", server)
+	}
+	if session != "" {
+		v.Set("session", session)
+	}
 	var out struct {
 		Leads []Lead `json:"leads"`
 	}
-	return out.Leads, a.call(http.MethodGet, "/api/followups", nil, &out)
+	return out.Leads, a.call(http.MethodGet, "/api/followups?"+v.Encode(), nil, &out)
 }
 
 // ImportCSVFile membuka dialog pilih file, lalu mengimpor isinya.
@@ -247,6 +274,11 @@ func (a *App) CreateSession(server, session string) error {
 func (a *App) QR(server, session string) (*QR, error) {
 	var out QR
 	return &out, a.call(http.MethodGet, "/api/sessions/"+url.PathEscape(server)+"/"+url.PathEscape(session)+"/qr", nil, &out)
+}
+
+func (a *App) SetWebhook(server, session string, on bool) (map[string]string, error) {
+	out := map[string]string{}
+	return out, a.call(http.MethodPost, "/api/sessions/"+url.PathEscape(server)+"/"+url.PathEscape(session)+"/webhook", map[string]bool{"on": on}, &out)
 }
 
 func (a *App) SessionAction(server, session, action string) error {
@@ -294,6 +326,159 @@ func (a *App) UpdateServer(name string, in ServerInput) (*ServerSaved, error) {
 
 func (a *App) DeleteServer(name string) error {
 	return a.call(http.MethodDelete, "/api/servers/"+url.PathEscape(name), nil, nil)
+}
+
+// ---- Kirim pesan ----
+
+type SendPreview struct {
+	ConfirmCode string `json:"confirm_code"`
+	Server      string `json:"server"`
+	Session     string `json:"session"`
+	To          string `json:"to"`
+	Text        string `json:"text"`
+	Cold        bool   `json:"cold"`
+	ExpiresAt   string `json:"expires_at"`
+	Note        string `json:"note"`
+}
+
+type SendResult struct {
+	Sent    bool   `json:"sent"`
+	Server  string `json:"server"`
+	Session string `json:"session"`
+	To      string `json:"to"`
+	Warning string `json:"warning,omitempty"`
+}
+
+func (a *App) PrepareMessage(to, text, server, session string) (*SendPreview, error) {
+	var out SendPreview
+	return &out, a.call(http.MethodPost, "/api/messages/prepare",
+		map[string]string{"to": to, "text": text, "server": server, "session": session}, &out)
+}
+
+func (a *App) ConfirmMessage(code string) (*SendResult, error) {
+	var out SendResult
+	return &out, a.call(http.MethodPost, "/api/messages/confirm", map[string]string{"confirm_code": code}, &out)
+}
+
+// ---- Template, auto kirim, cek nomor ----
+// Bentuk data mengikuti API server apa adanya (tipe di frontend/src/lib/api.ts).
+
+func (a *App) Templates() (any, error) {
+	var out any
+	return out, a.call(http.MethodGet, "/api/templates", nil, &out)
+}
+
+func (a *App) SaveTemplate(t map[string]any) (any, error) {
+	var out any
+	if id, _ := t["id"].(float64); id > 0 {
+		return out, a.call(http.MethodPut, "/api/templates/"+strconv.FormatInt(int64(id), 10), t, &out)
+	}
+	return out, a.call(http.MethodPost, "/api/templates", t, &out)
+}
+
+func (a *App) DeleteTemplate(id int64) error {
+	return a.call(http.MethodDelete, "/api/templates/"+strconv.FormatInt(id, 10), nil, nil)
+}
+
+func (a *App) ApplyDrafts(input map[string]any) (any, error) {
+	var out any
+	return out, a.call(http.MethodPost, "/api/leads/drafts", input, &out)
+}
+
+// AssignLeads: pindahkan banyak leads ke satu nomor WA sekaligus.
+func (a *App) AssignLeads(input map[string]any) (any, error) {
+	var out any
+	return out, a.call(http.MethodPost, "/api/leads/assign", input, &out)
+}
+
+// Candidates: calon leads yang cocok dengan filter, untuk ditinjau & dipilih.
+func (a *App) Candidates(filter map[string]any) (any, error) {
+	q := url.Values{}
+	for _, k := range []string{"server", "session", "label", "wa_check"} {
+		if v, ok := filter[k].(string); ok && v != "" {
+			q.Set(k, v)
+		}
+	}
+	if v, ok := filter["only_empty"].(bool); ok && v {
+		q.Set("only_empty", "true")
+	}
+	var out any
+	return out, a.call(http.MethodGet, "/api/leads/candidates?"+q.Encode(), nil, &out)
+}
+
+func (a *App) AutoSendStatus() (any, error) {
+	var out any
+	return out, a.call(http.MethodGet, "/api/autosend", nil, &out)
+}
+
+// Stats: ringkasan monitoring. day kosong = hari ini (WIB),
+// session kosong = semua nomor WA.
+func (a *App) Stats(day string, days int, server, session string) (any, error) {
+	q := url.Values{}
+	if day != "" {
+		q.Set("day", day)
+	}
+	if days > 0 {
+		q.Set("days", strconv.Itoa(days))
+	}
+	if server != "" {
+		q.Set("server", server)
+	}
+	if session != "" {
+		q.Set("session", session)
+	}
+	path := "/api/stats"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out any
+	return out, a.call(http.MethodGet, path, nil, &out)
+}
+
+func (a *App) SetAutoSend(cfg map[string]any) (any, error) {
+	var out any
+	return out, a.call(http.MethodPut, "/api/autosend", cfg, &out)
+}
+
+func (a *App) CheckNumbers(input map[string]any) (any, error) {
+	var out any
+	return out, a.call(http.MethodPost, "/api/numbers/check", input, &out)
+}
+
+// ---- Akses MCP ----
+
+type McpEndpoint struct {
+	Kind         string `json:"kind"`
+	URL          string `json:"url"`
+	Token        string `json:"token"`
+	ConnectorURL string `json:"connector_url,omitempty"`
+}
+
+type McpInfo struct {
+	Endpoints []McpEndpoint `json:"endpoints"`
+}
+
+// ---- Halaman Chat ----
+
+func (a *App) InboxAccounts() ([]Account, error) {
+	var out []Account
+	return out, a.call(http.MethodGet, "/api/inbox/accounts", nil, &out)
+}
+
+func (a *App) InboxChats(server, session string) (any, error) {
+	var out any
+	return out, a.call(http.MethodGet, "/api/inbox/chats?server="+url.QueryEscape(server)+"&session="+url.QueryEscape(session), nil, &out)
+}
+
+func (a *App) InboxMessages(server, session, chat string) (any, error) {
+	var out any
+	return out, a.call(http.MethodGet, "/api/inbox/messages?server="+url.QueryEscape(server)+"&session="+url.QueryEscape(session)+
+		"&chat="+url.QueryEscape(chat)+"&limit=100", nil, &out)
+}
+
+func (a *App) McpInfo() (*McpInfo, error) {
+	var out McpInfo
+	return &out, a.call(http.MethodGet, "/api/mcp", nil, &out)
 }
 
 // ---- HTTP ----

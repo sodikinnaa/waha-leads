@@ -13,8 +13,8 @@ WhatsApp ──► WAHA (beberapa server, beberapa nomor) ──webhook──►
 
 | Endpoint | Token | Tools |
 | --- | --- | --- |
-| `/mcp` | `MCP_TOKEN` | 10 tools harian |
-| `/mcp/admin` | `MCP_ADMIN_TOKEN` atau token login admin | 10 tools harian + 4 tools admin |
+| `/mcp` | `MCP_TOKEN` | 15 tools harian |
+| `/mcp/admin` | `MCP_ADMIN_TOKEN` atau token login admin | 15 tools harian + 5 tools admin |
 
 Harian:
 
@@ -23,13 +23,36 @@ Harian:
 3. `read_chat`: isi percakapan dengan satu kontak
 4. `find_unreplied`: chat yang belum dibalas lebih dari N jam, di semua nomor
 5. `check_number`: cek nomor terdaftar di WhatsApp
-6. `send_message`: kirim teks, dua langkah (pratinjau + `confirm_code`), ada jeda untuk kontak yang belum pernah membalas
+6. `send_message`: kirim teks, dua langkah (pratinjau + `confirm_code`), ada jeda untuk kontak yang belum pernah membalas. Tujuan bisa `to` (nomor) atau `lead_id` (dari `list_leads`/`list_followups`). Tanpa `session`, dikirim dari nomor yang memegang leads tujuan. Pesan yang sama juga bisa dikirim dari dashboard: panel leads → Kirim WhatsApp (pratinjau dulu, lalu Kirim sekarang)
 7. `import_leads`: impor CSV (nama, nomor, kategori, alamat, sumber)
 8. `get_lead`: detail leads + riwayat chat
-9. `list_followups`: leads yang jadwal follow up-nya hari ini atau lewat
-10. `update_lead`: ubah status, catatan, jadwal follow up
+9. `list_followups`: leads yang jadwal follow up-nya hari ini atau lewat, bisa difilter per nomor WA
+10. `update_lead`: ubah status, catatan, jadwal follow up, dan nomor WA pemegang
+11. `list_leads`: daftar leads dengan filter status, kata kunci, dan nomor WA, plus jumlah leads per nomor
 
-Admin: `create_session` (buat nomor baru + QR), `get_qr`, `restart_session`, `stop_session` (wajib `confirm=true`).
+Admin: `create_session` (buat nomor baru + QR), `get_qr`, `restart_session`, `set_webhook` dan `stop_session` (keduanya wajib `confirm=true`).
+
+**Automation di MCP hanya-baca.** Lewat MCP hanya bisa melihat: `list_templates`, `render_template`, `autosend_status` (nomor pengirim, jeda, jam aktif, antrian, log), `stats` (ringkasan monitoring harian), dan `list_leads ada_pesan=true` (leads yang sudah dipasangi pesan). Mengubah template, memasang pesan ke leads, dan menyalakan/mematikan rotator hanya dari dashboard. `update_lead` tidak menerima `draft`, dan kolom `pesan`/`template` di `import_leads` lewat MCP diabaikan.
+
+**Connector claude.ai.** Connector claude.ai (Settings → Connectors) tidak bisa mengirim header `Authorization`, jadi tersedia URL dengan token di path: `/mcp/k/<MCP_TOKEN>` dan `/mcp/admin/k/<MCP_ADMIN_TOKEN>` (token salah = 404). URL lengkapnya ada di halaman Akses MCP. Perlakukan URL ini seperti password.
+
+**`list_leads` ringkas.** Default berisi kolom ringkas (id, nama, nomor, label, status, wa_check, pemegang, ada_pesan, follow_up), 100 baris per halaman (maks 500) dengan `total` dan `next_offset`; `detail=true` untuk semua kolom (maks 100). Setelah tools berubah (rilis baru), klien MCP perlu menyambung ulang supaya daftar tools-nya diperbarui.
+
+**Label & pesan per leads dari CSV.** Impor CSV dari dashboard mengenali kolom `nama`, `nomor` (wajib), `label` (atau `kategori`: bimbel, laundry, ...), `alamat`, `sumber`, `pesan` (teks pesan auto kirim, boleh `{nama}` dst.), dan `template` (nama template tersimpan, dipakai kalau `pesan` kosong). Pesan disimpan di baris leads yang sama dan itulah yang dikirim rotator. Nomor yang sudah ada tidak ditimpa; hanya label dan pesan yang masih kosong yang diisi. Label bisa diubah di panel leads, difilter di tabel (`GET /api/leads?label=`, `"-"` = belum berlabel), dihitung per label (`GET /api/leads/labels`), dan dipakai untuk isi pesan massal. MCP: `list_leads` (`label`, `per_label`, `ada_pesan`), `update_lead` (`label`), `import_leads` (tanpa kolom `pesan`/`template`).
+
+**Template, auto kirim (rotator), cek nomor.**
+- *Template pesan* (menu Template pesan, MCP hanya baca: `list_templates`/`render_template`): isian `{nama}`, `{kategori}`, `{alamat}`, `{nomor}` diisi dari data leads; isian kosong dihapus rapi.
+- *Pesan auto kirim per leads*: hanya calon leads (status `belum_dichat`, belum pernah dikirimi). Diisi per leads di panel leads, massal di menu Auto kirim, atau kolom CSV saat impor dari dashboard. Tabel leads bisa disaring ke yang **belum punya pesan** (dropdown "Semua pesan / Sudah ada pesan / Belum ada pesan", juga `GET /api/leads?has_draft=true|false` dan MCP `list_leads` dengan `ada_pesan`), supaya kelihatan mana yang masih perlu dipasangi template.
+- *Tindakan massal dari tabel leads*: centang baris di tabel Leads (ada "pilih semua" di kepala kolom, mengikuti filter yang sedang aktif), lalu pilih tindakan di bilah yang muncul. **Isi pesan dari template** menampilkan contoh hasil untuk leads pertama dan berapa yang akan dilewati; hanya calon leads yang terisi. **Pindahkan ke nomor** menetapkan nomor pemegang untuk banyak leads sekaligus, atau melepaskannya supaya rotator bebas memilih (`POST /api/leads/assign` dengan `lead_ids` dan `server`/`session`; keduanya kosong = lepas). Leads yang sudah ada percakapannya tidak ikut dipindah, karena di situ nomor pemegang adalah catatan siapa yang benar-benar mengirim, bukan pilihan.
+- *Isi pesan massal* (kartu "Isi pesan ke calon leads" di menu Auto kirim): pilih template, lalu saring calon leads per nomor pemegang, kategori (label), dan status cek nomor WA (valid / tidak valid / belum dicek), dengan pilihan jangan menimpa leads yang sudah punya pesan. Jumlah yang cocok ditampilkan sebelum diisi. Bisa langsung **Isi pesan ke semua**, atau **Pilih sendiri…** untuk meninjau daftarnya dan mencentang satu per satu (ada "Pilih semua"). Daftar calon: `GET /api/leads/candidates?server=&session=&label=&wa_check=&only_empty=`; pengisiannya `POST /api/leads/drafts` dengan filter yang sama plus `lead_ids` opsional untuk membatasi ke yang dipilih.
+- *Rotator* (diatur di menu Auto kirim; MCP `autosend_status` hanya baca): default **mati**. Saat menyala, tiap menit server mengecek; setiap nomor terpilih paling cepat satu pesan per jeda, hanya di jam aktif WIB, giliran nomor pertama bergeser tiap putaran. Jedanya **rentang**, bukan satu angka: `interval_minutes` (minimal 60, tidak pernah lebih cepat dari `COLD_SEND_INTERVAL`) sampai `interval_max_minutes` (default 90; isi 0 atau sama dengan min untuk jeda tetap). Tiap kiriman memakai jeda acak di rentang itu, karena jarak yang presisi 60 menit terus-menerus adalah pola yang mudah dikenali sebagai bot. Angka acaknya diturunkan dari nomor + waktu kirim terakhir, bukan diundi tiap pengecekan, supaya jadwal "boleh kirim lagi" di dashboard tidak berubah-ubah tiap menit dan jeda yang benar-benar terpakai tidak bias ke batas bawah.
+
+  **Per nomor.** Jeda dan jam aktif di atas adalah *pengaturan umum*. Tiap nomor boleh menimpanya sendiri lewat tabel "Pengaturan per nomor": nomor 1 bisa tiap 60–90 menit jam 08–20, nomor 2 tiap 120–180 menit jam 10–22. Kolom yang dikosongkan ikut pengaturan umum, jadi konfigurasi lama yang hanya berisi server & sesi tetap terbaca apa adanya tanpa migrasi. Tombol **Salin ke lainnya** menyalin jeda dan jam sebuah nomor ke semua nomor terpilih lainnya. Jam aktif dicek per nomor saat mengirim, dan lampu "Berjalan" di header menyala kalau ada satu saja nomor yang sedang di jam aktifnya. Aturan validasinya sama di kedua tempat: minimal 60 menit, maks tidak boleh lebih kecil dari min, maks paling lama 1440 menit, dan jam mulai harus lebih kecil dari jam selesai. Perkiraan pesan per hari dijumlahkan per nomor, bukan dikali jumlah nomor. Leads diambil berurutan; yang sudah dipegang nomor lain tidak diambil. Setelah terkirim: status `sudah_dichat`, dipegang nomor pengirim, dicatat di catatan. Nomor tidak terdaftar di WA ditandai dan dilewati; masalah di nomor pengirim (sesi mati, jaringan) membuat nomor itu menunggu putaran berikutnya.
+- *Cek nomor WhatsApp* (menu Auto kirim, panel leads, MCP `check_numbers`): maks 30 nomor per cek, dijeda ±0,7 detik per nomor; hasil disimpan di leads (`wa_check`: ok/invalid). Kolom **Status WA** di tabel leads (Valid / Tidak valid / Belum dicek) bisa difilter, juga lewat `GET /api/leads?wa_check=ok|invalid|none` dan MCP `list_leads` (`wa_check`).
+
+**Webhook per nomor.** Nomor yang dibuat dari sistem langsung dipasangi webhook. Untuk nomor yang sudah ada di WAHA, pasang dari dashboard (Nomor WhatsApp → kolom Webhook leads → Pasang) atau `set_webhook`, memakai API key WAHA yang tersimpan. Sistem hanya menambah/melepas webhook miliknya; webhook aplikasi lain dan config lain di sesi itu dibiarkan. Statusnya: terpasang, belum, atau perlu diperbarui (alamat/rahasia lama). WAHA me-restart sesi saat config berubah. Server WAHA bisa dipakai bersama aplikasi lain, jadi pasang hanya di nomor untuk leads.
+
+**Beberapa nomor WA.** Tiap leads mencatat nomor WA kita yang memegangnya (`wa_server`/`wa_session`): otomatis nomor yang terakhir chat dengannya (masuk maupun keluar), atau diatur manual dari dashboard / `update_lead` untuk membagi leads. Daftar leads dan follow up bisa difilter per nomor.
 
 Status leads: `belum_dichat`, `sudah_dichat`, `membalas`, `minat`, `tidak_minat`, `deal`. Webhook otomatis menaikkan status jadi `sudah_dichat` saat kamu mengirim, dan `membalas` saat leads membalas. Nomor asing yang mengirim pesan otomatis jadi leads baru dengan sumber `whatsapp_masuk`.
 
@@ -79,6 +102,7 @@ Tanpa `PUBLIC_URL`, sesi baru tidak dipasangi webhook, jadi chat masuk tidak ter
 - `GET /api/followups?until=YYYY-MM-DD`
 - `POST /api/sessions` `{"server","session"}`, `GET /api/sessions/{server}/{session}/qr`
 - `POST /api/sessions/{server}/{session}/{start|restart|stop|logout}`
+- `GET /api/inbox/accounts`, `GET /api/inbox/chats?server=&session=&limit=`, `GET /api/inbox/messages?server=&session=&chat=&limit=` (halaman Chat; nomor tanpa webhook sistem ini → 403)
 
 Semua kecuali login memakai header `Authorization: Bearer <token>`.
 
@@ -104,6 +128,41 @@ go test -tags e2e -v ./e2e
 ```
 
 Tes memakai WAHA palsu dan menguji: token harian tidak bisa membuka admin, login admin, alur kirim dua langkah, jeda kontak dingin, find_unreplied, impor CSV, webhook, follow up, API admin, tambah/ubah/hapus server dengan tes koneksi, dan enkripsi API key di database.
+
+## Ringkasan monitoring
+
+Halaman **Ringkasan** menjawab "hari ini jalan atau macet" dalam satu layar: pesan auto kirim yang terkirim (beserta kapasitas per hari), yang gagal, balasan masuk, kiriman manual, leads baru, dan perubahan status jadi minat/deal/tidak minat. Di bawahnya: hasil per nomor WhatsApp hari itu (terkirim, gagal, leads membalas, pesan balasan, terakhir kirim, error terakhir) untuk memantau kesehatan tiap nomor, tren 7/14/30 hari terkirim vs balasan, corong leads (semua → sudah dichat → membalas → minat → deal) dengan persentase tiap tahap, dan daftar kegagalan terakhir beserta alasannya. Tanggalnya bisa dimundurkan untuk melihat hari sebelumnya.
+
+**Balasan dihitung dua cara**, karena satu leads bisa mengirim beberapa pesan: *pesan balasan* adalah jumlah pesannya, *leads membalas* adalah jumlah orangnya. Di atas grafik tren ada ringkasan sepanjang rentang: total terkirim, leads membalas, total pesan balasan, dan berapa persen dari yang dikirim akhirnya membalas. Angka "leads membalas" sepanjang rentang dihitung unik di server, jadi sengaja bukan hasil penjumlahan kolom hariannya — orang yang sama membalas di dua hari hanya dihitung sekali.
+
+**Penyaring nomor** di kanan atas membatasi seluruh halaman ke satu nomor WhatsApp, termasuk corongnya (leads yang dipegang nomor itu). Tabel per nomor sengaja tidak ikut disaring, karena justru dipakai untuk membandingkan antar nomor; mengklik barisnya menyalakan atau mematikan penyaring.
+
+Semua angka dihitung dalam WIB. Agar riwayat tidak hilang saat server restart, tiap percobaan kirim (berhasil maupun gagal beserta alasannya) dan tiap perubahan status dicatat permanen di tabel `events`; balasan dihitung dari tabel `messages` dan leads baru dari `leads.created_at`. Riwayat lebih tua dari 120 hari dibuang otomatis sekali sehari.
+
+API: `GET /api/stats?day=YYYY-MM-DD&days=N&server=&session=` (semuanya opsional; default hari ini, 14 hari, semua nomor). Lewat MCP tersedia hanya-baca sebagai tool `stats`, dengan parameter `day`, `days`, `session`, dan `server`.
+
+## Dashboard web
+
+Dashboard admin yang sama dengan aplikasi desktop juga tersedia di browser: `https://<DOMAIN>/dashboard/`, login dengan username dan password admin.
+
+Tampilannya diambil dari `desktop/frontend` dan ditanam ke binary backend (`internal/webui`). CI menjalankan `npm run build:web` sebelum `go build`, jadi server tetap cukup satu binary. Untuk build manual:
+
+```bash
+cd desktop/frontend && npm ci && npm run build:web   # hasil ke internal/webui/dist
+go build ./cmd/server
+```
+
+## Halaman Chat
+
+Menu **Chat** di dashboard menampilkan percakapan WhatsApp ala WhatsApp Web: daftar chat di kiri, isi percakapan di tengah, panel leads (status, label, catatan, follow up) di kanan.
+
+- **Nomor yang tampil:** hanya nomor yang webhook sistem ini terpasang (status `on` di halaman Nomor WhatsApp). Sesi lain di server WAHA yang sama, misalnya milik bisnis lain, tidak tampil dan dijawab 403 kalau diminta langsung lewat API. Daftar nomor disimpan 30 detik dan langsung diperbarui saat webhook dipasang atau dilepas.
+- **Filter:** semua nomor atau per nomor; tab Semua, Belum dibalas (pesan terakhir dari kontak), Leads, Bukan leads; cari nama, label, atau nomor (boleh `08…`).
+- **Isi chat** dibaca langsung dari WAHA (100 pesan terakhir) dan hanya membaca: status leads tidak berubah karena membuka chat. Grup, saluran, dan status tidak ditampilkan. Kontak `@lid` dicocokkan ke leads lewat nomor yang ditanyakan ke WAHA.
+- **Kirim:** Enter mengirim, Shift+Enter baris baru. Memakai alur kirim yang sama dengan panel leads (`/api/messages/prepare` + `confirm`): kontak yang sudah pernah membalas langsung terkirim; kontak baru minta konfirmasi dulu karena memicu jeda nomor (`COLD_SEND_INTERVAL`).
+- **Pembaruan:** daftar chat tiap 30 detik, chat yang dibuka tiap 10 detik, berhenti saat tab tidak terlihat.
+
+Pembagian komponen tata letaknya mengikuti [yuvraj24/WhatsApp-Clone](https://github.com/yuvraj24/WhatsApp-Clone) (MIT, © 2020 Yuvraj Pandey), ditulis ulang dari nol dengan React 19 + Tailwind; kode repo itu tidak disalin, begitu juga gambar dan merek WhatsApp.
 
 ## Aplikasi desktop
 

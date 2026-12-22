@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"sort"
 	"strings"
@@ -28,18 +29,29 @@ type App struct {
 	Box   *secret.Box
 	now   func() time.Time
 
+	// Auto kirim: autoRun mencegah putaran tumpang tindih; autoMu menjaga log & rotor.
+	autoRun    sync.Mutex
+	autoMu     sync.Mutex
+	autoEvents []AutoEvent
+	autoRotor  int
+	// CheckGap: jeda antarcek nomor supaya tidak membanjiri WhatsApp.
+	CheckGap time.Duration
+
 	srvMu   sync.RWMutex
 	clients map[string]*waha.Client
 	names   []string // urutan sesuai waktu ditambahkan
 
 	mu      sync.Mutex
 	pending map[string]pendingSend
+
+	// Halaman Chat: cache daftar nomor dan nomor di balik @lid.
+	inbox inboxCache
 }
 
 // New membuat App dan memuat server dari database. Server di config.yaml
 // yang belum ada di database dimasukkan dulu (isian awal).
 func New(ctx context.Context, cfg *config.Config, st *store.Store, box *secret.Box) (*App, error) {
-	a := &App{Cfg: cfg, Store: st, Box: box, clients: map[string]*waha.Client{}, now: time.Now, pending: map[string]pendingSend{}}
+	a := &App{Cfg: cfg, Store: st, Box: box, clients: map[string]*waha.Client{}, now: time.Now, pending: map[string]pendingSend{}, CheckGap: 700 * time.Millisecond}
 	for _, s := range cfg.Servers {
 		enc, err := box.Encrypt(s.APIKey)
 		if err != nil {
@@ -95,6 +107,30 @@ func (a *App) Client(server string) (string, *waha.Client, error) {
 	return server, c, nil
 }
 
+// LeadAccount memeriksa nomor WA yang akan dipasang ke leads. Keduanya
+// kosong = kosongkan. Server boleh kosong kalau hanya ada satu server.
+func (a *App) LeadAccount(server, session string) ([2]string, error) {
+	server, session = strings.TrimSpace(server), strings.TrimSpace(session)
+	if server == "" && session == "" {
+		return [2]string{}, nil
+	}
+	if session == "" {
+		return [2]string{}, errors.New("sebutkan sesi (nomor WA); lihat list_accounts")
+	}
+	name, _, err := a.Client(server)
+	if err != nil {
+		return [2]string{}, err
+	}
+	return [2]string{name, session}, nil
+}
+
+func autoNote(auto bool, server, session string) string {
+	if !auto {
+		return ""
+	}
+	return fmt.Sprintf("Dikirim dari %s/%s, nomor yang memegang leads ini. ", server, session)
+}
+
 func (a *App) ServerNames() []string {
 	a.srvMu.RLock()
 	defer a.srvMu.RUnlock()
@@ -128,6 +164,8 @@ type Account struct {
 	Phone    string `json:"phone,omitempty"`
 	PushName string `json:"push_name,omitempty"`
 	Error    string `json:"error,omitempty"`
+	// Webhook sistem ini di sesi: on, off, outdated, unknown.
+	Webhook string `json:"webhook,omitempty"`
 }
 
 // Accounts mengambil semua sesi dari semua server secara paralel.
@@ -141,21 +179,25 @@ func (a *App) Accounts(ctx context.Context) []Account {
 		wg.Add(1)
 		go func(name string, c *waha.Client) {
 			defer wg.Done()
+			var list []Account
 			sess, err := c.ListSessions(ctx)
-			mu.Lock()
-			defer mu.Unlock()
 			if err != nil {
-				out = append(out, Account{Server: name, Error: err.Error()})
-				return
+				list = []Account{{Server: name, Error: err.Error()}}
 			}
 			for _, s := range sess {
-				acc := Account{Server: name, Session: s.Name, Status: s.Status}
+				acc := Account{Server: name, Session: s.Name, Status: s.Status, Webhook: WebhookUnknown}
 				if s.Me != nil {
 					acc.Phone = phone.FromChatID(s.Me.ID)
 					acc.PushName = s.Me.PushName
 				}
-				out = append(out, acc)
+				if cfg, err := sessionConfig(ctx, c, s); err == nil {
+					acc.Webhook = a.webhookState(name, cfg)
+				}
+				list = append(list, acc)
 			}
+			mu.Lock()
+			out = append(out, list...)
+			mu.Unlock()
 		}(name, c)
 	}
 	wg.Wait()
@@ -200,7 +242,7 @@ func (a *App) FindUnreplied(ctx context.Context, server, session string, after t
 		return nil, nil, errors.New("tidak ada akun aktif (status WORKING) yang cocok")
 	}
 	now := a.now()
-	var out []Unreplied
+	out := []Unreplied{}
 	var warnings []string
 	for _, t := range targets {
 		_, c, err := a.Client(t.Server)
@@ -238,6 +280,19 @@ type pendingSend struct {
 	Server, Session, ChatID, Text string
 	Cold                          bool
 	Expires                       time.Time
+	// Auto: pratinjau ini dibuat auto kirim, bukan orang. Dipakai supaya
+	// statistik tidak menghitungnya dua kali sebagai kiriman manual.
+	Auto bool
+}
+
+// markAutoSend menandai pratinjau sebagai milik auto kirim.
+func (a *App) markAutoSend(code string) {
+	a.mu.Lock()
+	if p, ok := a.pending[code]; ok {
+		p.Auto = true
+		a.pending[code] = p
+	}
+	a.mu.Unlock()
 }
 
 type SendPreview struct {
@@ -258,8 +313,18 @@ func (a *App) PrepareSend(ctx context.Context, server, session, to, text string)
 	if text == "" {
 		return nil, errors.New("isi pesan kosong")
 	}
+	// Tanpa session: pakai nomor WA yang memegang leads tujuan (kalau ada),
+	// supaya percakapan tetap dari nomor yang sama.
+	auto := false
 	if session == "" {
-		return nil, errors.New("sebutkan session (nomor pengirim); lihat list_accounts")
+		if n, err := phone.Normalize(to); err == nil {
+			if l, err := a.Store.GetLeadByPhone(ctx, n); err == nil && l.WASession != "" {
+				server, session, auto = l.WAServer, l.WASession, true
+			}
+		}
+	}
+	if session == "" {
+		return nil, errors.New("sebutkan session (nomor pengirim); lihat list_accounts. Leads ini belum dipegang nomor mana pun")
 	}
 	server, c, err := a.Client(server)
 	if err != nil {
@@ -311,7 +376,7 @@ func (a *App) PrepareSend(ctx context.Context, server, session, to, text string)
 	return &SendPreview{
 		ConfirmCode: code, Server: server, Session: session, To: chatID, Text: text, Cold: cold,
 		ExpiresAt: exp.Format(time.RFC3339),
-		Note:      note + " Tampilkan pratinjau ini ke pemilik dan kirim hanya setelah dia setuju.",
+		Note:      autoNote(auto, server, session) + note + " Tampilkan pratinjau ini ke pemilik dan kirim hanya setelah pemilik setuju.",
 	}, nil
 }
 
@@ -339,10 +404,90 @@ func (a *App) ConfirmSend(ctx context.Context, code string) (*waha.Message, *pen
 	if err != nil {
 		return nil, nil, err
 	}
+	a.recordSent(ctx, p, msg)
+	if !p.Auto {
+		// Kiriman auto dicatat di autoSendOne, lengkap dengan alasan gagalnya.
+		a.logSend(ctx, store.Event{Source: store.SourceManual, OK: true,
+			LeadID: a.leadIDByChat(ctx, p.ChatID), Server: p.Server, Session: p.Session,
+			Detail: "terkirim"})
+	}
 	if err := a.Store.RecordSend(ctx, p.Server, p.Session, p.ChatID, p.Cold, a.now()); err != nil {
 		return msg, &p, fmt.Errorf("terkirim, tapi gagal dicatat: %w", err)
 	}
 	return msg, &p, nil
+}
+
+// recordSent menyimpan pesan keluar ke riwayat chat sendiri, jadi tidak
+// bergantung pada webhook WAHA (yang bisa hanya mengirim pesan masuk).
+// Kalau webhook juga datang, ID yang sama tidak dobel.
+func (a *App) recordSent(ctx context.Context, p pendingSend, msg *waha.Message) {
+	id, ts := "", a.now().Unix()
+	if msg != nil {
+		id = msg.ID
+		if msg.Timestamp > 0 {
+			ts = msg.Timestamp
+		}
+	}
+	if id == "" {
+		code, _ := randomCode()
+		id = "lokal-" + code
+	}
+	_, err := a.Store.RecordMessage(ctx, id, phone.FromChatID(p.ChatID), store.Message{
+		Server: p.Server, Session: p.Session, ChatID: p.ChatID, FromMe: true, Body: p.Text, TS: ts,
+	})
+	if err != nil {
+		slog.Warn("gagal mencatat pesan keluar", "error", err)
+	}
+}
+
+// SyncLeadChat menarik riwayat chat leads dari WAHA dan menyimpan yang belum
+// tercatat (pesan lama sebelum pencatatan keluar ada, atau webhook yang
+// terlewat). Hanya jalan bila leads sudah dipegang satu nomor.
+func (a *App) SyncLeadChat(ctx context.Context, l *store.Lead) error {
+	if l == nil || l.WAServer == "" || l.WASession == "" {
+		return nil
+	}
+	_, c, err := a.Client(l.WAServer)
+	if err != nil {
+		return err
+	}
+	chatID, err := phone.ChatID(l.Phone)
+	if err != nil {
+		return err
+	}
+	msgs, err := c.Messages(ctx, l.WASession, chatID, 50)
+	if err != nil {
+		return err
+	}
+	for i := len(msgs) - 1; i >= 0; i-- { // WAHA: terbaru dulu; catat dari yang lama
+		m := msgs[i]
+		if m.ID == "" || m.Timestamp == 0 {
+			continue
+		}
+		if _, err := a.Store.RecordMessage(ctx, m.ID, l.Phone, store.Message{
+			Server: l.WAServer, Session: l.WASession, ChatID: chatID, FromMe: m.FromMe, Body: m.Body, TS: m.Timestamp,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// leadIDByChat mencari leads dari chatId. 0 kalau nomornya bukan leads.
+func (a *App) leadIDByChat(ctx context.Context, chatID string) int64 {
+	l, err := a.Store.GetLeadByPhone(ctx, phone.FromChatID(chatID))
+	if err != nil || l == nil {
+		return 0
+	}
+	return l.ID
+}
+
+// logSend mencatat satu percobaan kirim ke riwayat permanen.
+func (a *App) logSend(ctx context.Context, e store.Event) {
+	e.Kind = store.EventSend
+	if err := a.Store.LogEvent(ctx, e, a.now()); err != nil {
+		slog.Warn("gagal mencatat statistik kirim", "error", err)
+	}
 }
 
 func (a *App) checkColdInterval(ctx context.Context, server, session string) error {

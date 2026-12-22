@@ -1,0 +1,25 @@
+[Unit]
+Description=waha-leads (backend leads WhatsApp + MCP)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/waha-leads
+# Rahasia ada di .env di server, tidak lewat CI/CD.
+EnvironmentFile=/opt/waha-leads/.env
+ExecStart=/opt/waha-leads/server -config /opt/waha-leads/config.yaml
+Restart=on-failure
+RestartSec=3
+
+# Hardening: hanya boleh menulis ke folder data.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/waha-leads/data
+
+[Install]
+WantedBy=multi-user.target

@@ -4,6 +4,7 @@ import { LeadPanel } from "@/components/lead-panel";
 import { LeadsTable } from "@/components/leads-table";
 import { Button } from "@/components/ui/button";
 import { api, type Lead } from "@/lib/api";
+import { ALL, AccountFilterSelect, accountLabel, useAccounts } from "@/lib/accounts";
 import { useGuard } from "@/lib/session";
 import { daysOverdue, todayWIB } from "@/lib/utils";
 
@@ -12,17 +13,19 @@ export function FollowupsPage({ onCount }: { onCount: (n: number) => void }) {
   const [leads, setLeads] = useState<Lead[] | null>(null);
   const [selected, setSelected] = useState<number>();
   const [error, setError] = useState("");
+  const [acc, setAcc] = useState(ALL);
+  const accounts = useAccounts();
 
   const load = useCallback(async () => {
     try {
-      const l = (await guard(api.Followups())) ?? [];
+      const l = (await guard(api.Followups(acc.server, acc.session))) ?? [];
       setLeads(l);
-      onCount(l.length);
+      if (!acc.session) onCount(l.length);
       setError("");
     } catch (e) {
       setError(String(e));
     }
-  }, [guard, onCount]);
+  }, [guard, onCount, acc]);
 
   useEffect(() => {
     load();
@@ -42,7 +45,8 @@ export function FollowupsPage({ onCount }: { onCount: (n: number) => void }) {
         <header className="flex items-baseline gap-3 border-b border-line px-4 pt-4 pb-3">
           <h1 className="text-xl font-semibold">Follow up hari ini</h1>
           <span className="text-ink-3">{dateLabel}</span>
-          <Button className="ml-auto self-center" size="sm" variant="ghost" onClick={load}>
+          <AccountFilterSelect className="ml-auto w-52 self-center" accounts={accounts} value={acc} onChange={setAcc} />
+          <Button className="self-center" size="sm" variant="ghost" onClick={load}>
             <RefreshCw />
             Muat ulang
           </Button>
@@ -59,13 +63,18 @@ export function FollowupsPage({ onCount }: { onCount: (n: number) => void }) {
           </div>
         )}
         {error && <div className="border-b border-line bg-danger-soft px-4 py-2 text-danger">{error}</div>}
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-auto">
           {leads && (
             <LeadsTable
               leads={leads}
               selectedId={selected}
               onSelect={setSelected}
-              empty={`Tidak ada jadwal follow up sampai ${todayWIB()}. Atur jadwal dari halaman Leads.`}
+              numberLabel={(l) => accountLabel(accounts, l.wa_server, l.wa_session)}
+              empty={
+                acc.session
+                  ? "Tidak ada jadwal follow up untuk nomor ini."
+                  : `Tidak ada jadwal follow up sampai ${todayWIB()}. Atur jadwal dari halaman Leads.`
+              }
             />
           )}
         </div>
@@ -73,6 +82,7 @@ export function FollowupsPage({ onCount }: { onCount: (n: number) => void }) {
       {selected && (
         <LeadPanel
           id={selected}
+          accounts={accounts}
           onClose={() => setSelected(undefined)}
           onChanged={(l) => setLeads((ls) => ls?.map((x) => (x.id === l.id ? l : x)) ?? null)}
         />
