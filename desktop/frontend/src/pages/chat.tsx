@@ -5,6 +5,7 @@
 // Hanya nomor yang webhook sistem ini terpasang yang tampil.
 
 import {
+  Bookmark,
   Check,
   Image,
   MessagesSquare,
@@ -18,6 +19,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { AttachmentView } from "@/components/attachment";
+import { SavedFilePicker } from "@/components/saved-files";
 import { SendFileDialog } from "@/components/send-file";
 import { LeadPanel } from "@/components/lead-panel";
 import { StatusDot } from "@/components/status";
@@ -32,6 +34,7 @@ import {
   type InboxChat,
   type InboxMessage,
   type Lead,
+  type SavedFile,
   type SendPreview,
   type SendResult,
 } from "@/lib/api";
@@ -237,6 +240,7 @@ function Composer({
   sending,
   onSend,
   onFiles,
+  onSaved,
 }: {
   text: string;
   setText: (v: string) => void;
@@ -244,6 +248,7 @@ function Composer({
   sending: boolean;
   onSend: () => void;
   onFiles: (files: FileList) => void;
+  onSaved: () => void;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -289,6 +294,15 @@ function Composer({
         className="flex size-[38px] shrink-0 items-center justify-center rounded-full text-ink-2 hover:bg-black/[0.05] disabled:opacity-40"
       >
         <Paperclip className="size-[18px]" />
+      </button>
+      <button
+        onClick={onSaved}
+        disabled={disabled || sending}
+        aria-label="File tersimpan"
+        title="Kirim file yang sudah disimpan"
+        className="-ml-1 flex size-[38px] shrink-0 items-center justify-center rounded-full text-ink-2 hover:bg-black/[0.05] disabled:opacity-40"
+      >
+        <Bookmark className="size-[18px]" />
       </button>
       <textarea
         ref={ref}
@@ -356,7 +370,8 @@ export function ChatPage({ onGoAccounts }: { onGoAccounts: () => void }) {
   const [sendError, setSendError] = useState("");
   const [cold, setCold] = useState<SendPreview | null>(null);
   const [draft, setDraft] = useState("");
-  const [attach, setAttach] = useState<File | null>(null);
+  const [attach, setAttach] = useState<File | SavedFile | null>(null);
+  const [picking, setPicking] = useState(false);
   const [dragging, setDragging] = useState(false);
 
   const scroller = useRef<HTMLDivElement>(null);
@@ -436,6 +451,7 @@ export function ChatPage({ onGoAccounts }: { onGoAccounts: () => void }) {
     setCold(null);
     setDraft("");
     setAttach(null);
+    setPicking(false);
     setDragging(false);
     stick.current = true;
     void loadRoom(selected);
@@ -819,11 +835,24 @@ export function ChatPage({ onGoAccounts }: { onGoAccounts: () => void }) {
                 sending={sending}
                 onSend={() => void send()}
                 onFiles={pickFiles}
+                onSaved={() => setPicking(true)}
               />
             </div>
           </>
         )}
       </section>
+
+      {sel && picking && (
+        <SavedFilePicker
+          onClose={() => setPicking(false)}
+          onPick={(f) => {
+            setPicking(false);
+            setSendError("");
+            setCold(null);
+            setAttach(f);
+          }}
+        />
+      )}
 
       {sel && attach && (
         <SendFileDialog

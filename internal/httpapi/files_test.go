@@ -247,3 +247,117 @@ func TestKirimFileDitolak(t *testing.T) {
 		t.Fatalf("coba lagi setelah gagal harus bisa: %d %s", code, p.Error)
 	}
 }
+
+// File siap kirim: disimpan sekali dari dashboard, dipilih dan dikirim lewat
+// MCP dengan pratinjau dulu, dan tetap ada di riwayat walau dihapus dari daftar.
+func TestFileSiapKirimLewatMCP(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	tok := adminToken(t, e)
+	call := adminLogin(t, e)
+	e.app.Store.ImportLeads(ctx, []store.Lead{{Phone: "6282222222222", Name: "Bimbel A"}, {Phone: "6283333333333", Name: "Kursus B"}})
+	lead, _ := e.app.Store.GetLeadByPhone(ctx, "6282222222222")
+	e.app.Store.UpdateLead(ctx, lead.ID, store.LeadUpdate{Account: &[2]string{"vps1", "nomor1"}})
+
+	save := func(token, label string, data []byte) (int, store.SavedFile, string) {
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		mw.WriteField("label", label)
+		fw, _ := mw.CreateFormFile("file", "harga.pdf")
+		fw.Write(data)
+		mw.Close()
+		req, _ := http.NewRequest("POST", e.srv.URL+"/api/library", &body)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		var out struct {
+			store.SavedFile
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(raw, &out)
+		return resp.StatusCode, out.SavedFile, out.Error
+	}
+	// Token MCP tidak bisa menambah file.
+	if code, _, _ := save("token-admin", "Price list", pdfData); code != 401 {
+		t.Fatalf("token MCP tidak boleh unggah: %d", code)
+	}
+	code, saved, msg := save(tok, " Price list ", pdfData)
+	if code != 200 || saved.ID == "" || saved.Label != "Price list" || saved.Filename != "harga.pdf" {
+		t.Fatalf("simpan: %d %+v %s", code, saved, msg)
+	}
+	if code, _, msg := save(tok, "price LIST", pdfData); code != 400 || !strings.Contains(msg, "sudah ada") {
+		t.Fatalf("nama dobel: %d %s", code, msg)
+	}
+	if code, _, _ := save(tok, "Teks", []byte("halo")); code != 400 {
+		t.Fatalf("format salah harus ditolak: %d", code)
+	}
+	if got := e.mediaFiles(t, "library"); len(got) != 1 {
+		t.Fatalf("harus 1 file di library: %v", got)
+	}
+
+	tool := func(name string, args map[string]any) (string, bool) {
+		_, out := e.callTool(t, "/mcp", "token-harian", name, args)
+		return resultText(t, out)
+	}
+	if text, isErr := tool("list_files", nil); isErr || !strings.Contains(text, saved.ID) || !strings.Contains(text, "Price list") {
+		t.Fatalf("list_files: %s", text)
+	}
+	if text, isErr := tool("send_message", map[string]any{"lead_id": lead.ID, "file_id": "tidakada"}); !isErr || !strings.Contains(text, "tidak ditemukan") {
+		t.Fatalf("file_id salah: %s", text)
+	}
+	// Langkah 1: tanpa text pun boleh, belum ada yang terkirim.
+	text, isErr := tool("send_message", map[string]any{"lead_id": lead.ID, "file_id": saved.ID, "text": "Ini harganya kak"})
+	var step1 struct {
+		Sent    bool
+		Preview struct {
+			ConfirmCode string `json:"confirm_code"`
+			Session     string
+			Cold        bool
+			File        *app.FileInfo
+		}
+	}
+	if err := json.Unmarshal([]byte(text), &step1); err != nil || isErr {
+		t.Fatalf("pratinjau: %s", text)
+	}
+	if step1.Sent || step1.Preview.ConfirmCode == "" || step1.Preview.Session != "nomor1" || step1.Preview.File == nil || !step1.Preview.Cold {
+		t.Fatalf("pratinjau salah: %s", text)
+	}
+	if len(e.waha.media) != 0 {
+		t.Fatal("pratinjau tidak boleh mengirim")
+	}
+	if text, isErr := tool("send_message", map[string]any{"confirm_code": step1.Preview.ConfirmCode}); isErr || !strings.Contains(text, "harga.pdf") {
+		t.Fatalf("konfirmasi: %s", text)
+	}
+	if len(e.waha.media) != 1 || e.waha.media[0]["caption"] != "Ini harganya kak" || e.waha.media[0]["session"] != "nomor1" {
+		t.Fatalf("kiriman: %v", e.waha.media)
+	}
+	// Jeda kontak baru tetap berlaku lewat MCP.
+	if text, isErr := tool("send_message", map[string]any{"to": "6283333333333", "session": "nomor1", "file_id": saved.ID}); !isErr || !strings.Contains(text, "tunggu") {
+		t.Fatalf("jeda: %s", text)
+	}
+
+	// Hapus dari daftar: riwayat tetap bisa membuka file-nya.
+	if code := call("DELETE", "/api/library/"+saved.ID, nil, nil); code != 204 {
+		t.Fatalf("hapus: %d", code)
+	}
+	msgs, _ := e.app.Store.LeadMessages(ctx, lead.ID, 10)
+	if len(msgs) != 1 || msgs[0].File == nil {
+		t.Fatalf("riwayat: %+v", msgs)
+	}
+	att, f, err := e.app.OpenAttachment(ctx, msgs[0].File.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if got, _ := io.ReadAll(f); !bytes.Equal(got, pdfData) || att.Filename != "harga.pdf" {
+		t.Fatalf("isi file riwayat berubah")
+	}
+	if text, isErr := tool("list_files", nil); isErr || strings.Contains(text, saved.ID) {
+		t.Fatalf("setelah dihapus: %s", text)
+	}
+}

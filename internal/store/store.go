@@ -80,6 +80,16 @@ CREATE TABLE IF NOT EXISTS attachments (
 );
 CREATE INDEX IF NOT EXISTS attachments_msg ON attachments(server, session, msg_key);
 
+-- File siap kirim; isinya di <data>/media/library/<id>.
+CREATE TABLE IF NOT EXISTS saved_files (
+	id         TEXT PRIMARY KEY,
+	label      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+	filename   TEXT NOT NULL,
+	mimetype   TEXT NOT NULL,
+	size       INTEGER NOT NULL,
+	created_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS sends (
 	server  TEXT NOT NULL,
 	session TEXT NOT NULL,

@@ -67,6 +67,7 @@ func NewServer(a *app.App, admin bool) *server.MCPServer {
 	instr := "Akses WhatsApp (lewat WAHA) dan database leads milik Siap Digital. " +
 		"Membaca boleh langsung. Untuk kirim pesan: panggil send_message tanpa confirm_code, tunjukkan pratinjaunya ke pemilik, " +
 		"dan panggil lagi dengan confirm_code hanya setelah pemilik setuju. " +
+		"Untuk kirim gambar atau PDF: pilih file dari list_files (disimpan pemilik di dashboard), lalu send_message dengan file_id. " +
 		"Ada beberapa nomor WhatsApp; tiap leads mencatat nomor yang memegangnya (wa_server/wa_session), jadi follow up sebaiknya dari nomor itu. " +
 		"Auto kirim (rotator) diatur pemilik dari dashboard; lewat MCP hanya bisa dilihat: autosend_status (nomor & antrian), list_templates, " +
 		"list_leads ada_pesan=true (leads yang sudah dipasangi pesan). check_numbers mengecek nomor terdaftar di WhatsApp."
@@ -211,9 +212,22 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 		return jsonResult(map[string]any{"number": n, "exists": res.NumberExists, "chat_id": res.ChatID})
 	})
 
+	s.AddTool(mcp.NewTool("list_files",
+		mcp.WithDescription("Daftar file siap kirim (brosur, price list, ...) yang disimpan pemilik di dashboard: id, nama, jenis, ukuran. "+
+			"Kirim salah satunya dengan send_message file_id. File baru hanya bisa ditambahkan dari dashboard."),
+		mcp.WithReadOnlyHintAnnotation(true),
+	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		list, err := a.Store.ListSavedFiles(ctx)
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonResult(map[string]any{"files": list})
+	})
+
 	// 6. send_message
 	s.AddTool(mcp.NewTool("send_message",
-		mcp.WithDescription("Kirim pesan teks WhatsApp, dua langkah. Langkah 1: panggil dengan session, to, text TANPA confirm_code; "+
+		mcp.WithDescription("Kirim pesan teks atau file WhatsApp, dua langkah. Langkah 1: panggil dengan session, to, text TANPA confirm_code; "+
+			"untuk kirim file isi file_id dari list_files (text jadi caption, boleh kosong); "+
 			"session boleh kosong kalau tujuan adalah leads yang sudah dipegang satu nomor (wa_session), maka dikirim dari nomor itu. "+
 			"pesan belum terkirim, hasilnya pratinjau dan confirm_code. Tunjukkan pratinjau ke pemilik. "+
 			"Langkah 2: setelah pemilik setuju, panggil lagi dengan confirm_code saja. "+
@@ -222,7 +236,8 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 		mcp.WithString("session", mcp.Description("Langkah 1: nama sesi pengirim. Kosong = nomor yang memegang leads tujuan.")),
 		mcp.WithString("to", mcp.Description("Langkah 1: nomor tujuan atau chatId. Bisa diganti lead_id.")),
 		mcp.WithNumber("lead_id", mcp.Description("Langkah 1: ID leads tujuan (dari list_leads / list_followups), pengganti to.")),
-		mcp.WithString("text", mcp.Description("Langkah 1: isi pesan.")),
+		mcp.WithString("text", mcp.Description("Langkah 1: isi pesan; kalau file_id diisi, jadi caption.")),
+		mcp.WithString("file_id", mcp.Description("Langkah 1: ID file siap kirim dari list_files. Kosong = pesan teks.")),
 		mcp.WithString("confirm_code", mcp.Description("Langkah 2: kode dari langkah 1, hanya setelah pemilik setuju.")),
 		mcp.WithDestructiveHintAnnotation(false),
 	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -234,6 +249,9 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 			out := map[string]any{"sent": true, "server": p.Server, "session": p.Session, "to": p.ChatID, "message_id": msg.ID}
 			if err != nil {
 				out["warning"] = err.Error()
+			}
+			if f := p.Attachment(); f != nil {
+				out["file"] = f.Filename
 			}
 			return jsonResult(out)
 		}
@@ -248,7 +266,16 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 			}
 			to = l.Phone
 		}
-		prev, err := a.PrepareSend(ctx, req.GetString("server", ""), req.GetString("session", ""), to, req.GetString("text", ""))
+		var (
+			prev *app.SendPreview
+			err  error
+		)
+		server, session, text := req.GetString("server", ""), req.GetString("session", ""), req.GetString("text", "")
+		if file := strings.TrimSpace(req.GetString("file_id", "")); file != "" {
+			prev, err = a.PrepareSavedFile(ctx, server, session, to, text, file)
+		} else {
+			prev, err = a.PrepareSend(ctx, server, session, to, text)
+		}
 		if err != nil {
 			return errResult(err)
 		}

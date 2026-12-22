@@ -3,7 +3,7 @@
 
 import { FileText } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { api, errorText, type SendPreview, type SendResult } from "@/lib/api";
+import { api, errorText, type SavedFile, type SendPreview, type SendResult } from "@/lib/api";
 import { useGuard } from "@/lib/session";
 import { formatSize } from "./attachment";
 import { Button } from "./ui/button";
@@ -21,7 +21,8 @@ export function SendFileDialog({
   onClose,
   onSent,
 }: {
-  file: File;
+  /** File dari komputer, atau file siap kirim yang sudah ada di server. */
+  file: File | SavedFile;
   initialCaption: string;
   to: string;
   server: string;
@@ -38,9 +39,17 @@ export function SendFileDialog({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
 
-  const image = file.type.startsWith("image/");
-  const preview = useMemo(() => (image ? URL.createObjectURL(file) : ""), [file, image]);
-  useEffect(() => () => void (preview && URL.revokeObjectURL(preview)), [preview]);
+  const image = (file instanceof File ? file.type : file.mimetype).startsWith("image/");
+  const local = useMemo(() => (image && file instanceof File ? URL.createObjectURL(file) : ""), [file, image]);
+  useEffect(() => () => void (local && URL.revokeObjectURL(local)), [local]);
+  const [remote, setRemote] = useState("");
+  useEffect(() => {
+    if (!image || file instanceof File) return;
+    guard(api.FileURL(file.id))
+      .then(setRemote)
+      .catch((e) => setError(errorText(e)));
+  }, [file, image, guard]);
+  const preview = local || remote;
 
   function dropPreview() {
     if (cold) void api.CancelMessage(cold.confirm_code).catch(() => {});
@@ -79,7 +88,7 @@ export function SendFileDialog({
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent title="Kirim file" description={`Ke ${recipient} · lewat ${sender}`} className="w-[440px]">
         <div className="space-y-3">
-          {image ? (
+          {image && preview ? (
             <img src={preview} alt={file.name} className="mx-auto max-h-56 max-w-full rounded-[6px] border border-line" />
           ) : (
             <div className="flex items-center gap-3 rounded-[6px] border border-line bg-paper p-3">

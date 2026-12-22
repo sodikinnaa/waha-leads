@@ -171,9 +171,18 @@ export const webApi: Api = {
     form.set("caption", caption);
     form.set("server", server);
     form.set("session", session);
-    form.set("file", file, file.name);
+    if (file instanceof File) form.set("file", file, file.name);
+    else form.set("library_id", file.id);
     return request("POST", "/api/files/prepare", form);
   },
+  SavedFiles: () => request("GET", "/api/library"),
+  AddSavedFile(label, file) {
+    const form = new FormData();
+    form.set("label", label);
+    form.set("file", file, file.name);
+    return request("POST", "/api/library", form);
+  },
+  DeleteSavedFile: (id) => request("DELETE", `/api/library/${enc(id)}`),
   CancelMessage: (code) => request("POST", "/api/messages/cancel", { confirm_code: code }),
   FileURL: fileURL,
   async SaveFile(id, name) {

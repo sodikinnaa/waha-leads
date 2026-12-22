@@ -91,33 +91,56 @@ func (p *pendingSend) Attachment() *store.Attachment {
 	return &store.Attachment{ID: p.File.ID, Filename: p.File.Name, Mimetype: p.File.Mimetype, Size: p.File.Size}
 }
 
+// checkFile memeriksa ukuran dan jenis (dari isinya).
+func checkFile(data []byte) (mimetype string, err error) {
+	if len(data) == 0 {
+		return "", errors.New("file kosong")
+	}
+	if len(data) > MaxFileSize {
+		return "", ErrFileTooBig
+	}
+	mimetype = http.DetectContentType(data)
+	if _, ok := fileTypes[mimetype]; !ok {
+		return "", ErrFileType
+	}
+	return mimetype, nil
+}
+
+func newFileID() (string, error) {
+	a, err := randomCode()
+	if err != nil {
+		return "", err
+	}
+	b, err := randomCode()
+	return a + b, err
+}
+
 // PrepareFile menyimpan file sementara dan membuat pratinjau + kode
 // konfirmasi. File BELUM dikirim; panggil ConfirmSend dengan kodenya.
 func (a *App) PrepareFile(ctx context.Context, server, session, to, caption, filename string, data []byte) (*SendPreview, error) {
-	if len(data) == 0 {
-		return nil, errors.New("file kosong")
-	}
-	if len(data) > MaxFileSize {
-		return nil, ErrFileTooBig
-	}
-	mimetype := http.DetectContentType(data)
-	if _, ok := fileTypes[mimetype]; !ok {
-		return nil, ErrFileType
-	}
-	id, err := randomCode()
+	mimetype, err := checkFile(data)
 	if err != nil {
 		return nil, err
 	}
-	id2, err := randomCode()
+	f := &pendingFile{Name: cleanFilename(filename, mimetype), Mimetype: mimetype, Size: int64(len(data))}
+	return a.preparePending(ctx, server, session, to, caption, f, func(path string) error {
+		return os.WriteFile(path, data, 0o600)
+	})
+}
+
+// preparePending menaruh file di folder pending lewat put, lalu membuat
+// pratinjaunya. File dibuang lagi kalau pratinjau gagal.
+func (a *App) preparePending(ctx context.Context, server, session, to, caption string, f *pendingFile, put func(path string) error) (*SendPreview, error) {
+	id, err := newFileID()
 	if err != nil {
 		return nil, err
 	}
-	f := &pendingFile{ID: id + id2, Name: cleanFilename(filename, mimetype), Mimetype: mimetype, Size: int64(len(data))}
+	f.ID = id
 	if err := os.MkdirAll(a.pendingDir(), 0o700); err != nil {
 		return nil, fmt.Errorf("gagal menyimpan file: %w", err)
 	}
 	path := filepath.Join(a.pendingDir(), f.ID)
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	if err := put(path); err != nil {
 		return nil, fmt.Errorf("gagal menyimpan file: %w", err)
 	}
 	prev, err := a.prepare(ctx, server, session, to, strings.TrimSpace(caption), f)
@@ -183,14 +206,25 @@ func (a *App) keepFile(ctx context.Context, p pendingSend, msg *waha.Message) er
 	})
 }
 
-// OpenAttachment membuka file yang pernah dikirim.
+// OpenAttachment membuka file yang pernah dikirim atau file siap kirim.
 func (a *App) OpenAttachment(ctx context.Context, id string) (*store.Attachment, *os.File, error) {
 	att, err := a.Store.GetAttachment(ctx, id)
-	if err != nil {
+	var path string
+	switch {
+	case err == nil:
+		// att.ID berasal dari database (hex buatan kita), bukan dari URL.
+		path = filepath.Join(a.mediaDir(), att.ID)
+	case errors.Is(err, store.ErrNotFound):
+		sf, serr := a.Store.GetSavedFile(ctx, id)
+		if serr != nil {
+			return nil, nil, serr
+		}
+		att = &store.Attachment{ID: sf.ID, Filename: sf.Filename, Mimetype: sf.Mimetype, Size: sf.Size}
+		path = filepath.Join(a.libraryDir(), sf.ID)
+	default:
 		return nil, nil, err
 	}
-	// att.ID berasal dari database (hex buatan kita), bukan dari URL.
-	f, err := os.Open(filepath.Join(a.mediaDir(), att.ID))
+	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil, store.ErrNotFound
 	}

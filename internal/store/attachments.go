@@ -63,3 +63,74 @@ func (s *Store) AttachmentsByKey(ctx context.Context, server, session string, ke
 	}
 	return out, nil
 }
+
+// SavedFile: file siap kirim yang disimpan admin (brosur, price list, ...).
+// Isinya di <data>/media/library/<id> dan tidak pernah diubah.
+type SavedFile struct {
+	ID        string `json:"id"`
+	Label     string `json:"label"`
+	Filename  string `json:"name"`
+	Mimetype  string `json:"mimetype"`
+	Size      int64  `json:"size"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+const savedCols = `id, label, filename, mimetype, size, created_at`
+
+func scanSaved(r interface{ Scan(...any) error }) (*SavedFile, error) {
+	var f SavedFile
+	err := r.Scan(&f.ID, &f.Label, &f.Filename, &f.Mimetype, &f.Size, &f.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &f, nil
+}
+
+// InsertSavedFile mengembalikan ErrExists kalau labelnya sudah dipakai.
+func (s *Store) InsertSavedFile(ctx context.Context, f SavedFile) error {
+	res, err := s.db.ExecContext(ctx, `INSERT INTO saved_files (`+savedCols+`)
+		VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(label) DO NOTHING`,
+		f.ID, f.Label, f.Filename, f.Mimetype, f.Size, f.CreatedAt)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrExists
+	}
+	return nil
+}
+
+func (s *Store) GetSavedFile(ctx context.Context, id string) (*SavedFile, error) {
+	return scanSaved(s.db.QueryRowContext(ctx, `SELECT `+savedCols+` FROM saved_files WHERE id = ?`, id))
+}
+
+func (s *Store) ListSavedFiles(ctx context.Context) ([]SavedFile, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+savedCols+` FROM saved_files ORDER BY label COLLATE NOCASE`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SavedFile{}
+	for rows.Next() {
+		f, err := scanSaved(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *f)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteSavedFile(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM saved_files WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

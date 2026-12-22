@@ -509,8 +509,8 @@ func TestToolCount(t *testing.T) {
 	count := func(admin bool) int {
 		return len(mcptools.NewServer(e.app, admin).ListTools())
 	}
-	if d, a := count(false), count(true); d != 16 || a != 21 {
-		t.Fatalf("jumlah tools harian=%d admin=%d, harusnya 16 dan 21", d, a)
+	if d, a := count(false), count(true); d != 17 || a != 22 {
+		t.Fatalf("jumlah tools harian=%d admin=%d, harusnya 17 dan 22", d, a)
 	}
 }
 
@@ -1417,10 +1417,10 @@ func TestMCPConnectorURL(t *testing.T) {
 		return resp.StatusCode, string(b)
 	}
 	count := func(body string) int { return strings.Count(body, `"inputSchema"`) }
-	if code, body := post("/mcp/k/token-harian"); code != 200 || count(body) != 16 {
+	if code, body := post("/mcp/k/token-harian"); code != 200 || count(body) != 17 {
 		t.Fatalf("harian lewat URL: %d, %d tools", code, count(body))
 	}
-	if code, body := post("/mcp/admin/k/token-admin"); code != 200 || count(body) != 21 {
+	if code, body := post("/mcp/admin/k/token-admin"); code != 200 || count(body) != 22 {
 		t.Fatalf("admin lewat URL: %d, %d tools", code, count(body))
 	}
 	for _, p := range []string{"/mcp/admin/k/token-harian", "/mcp/k/salah", "/mcp/admin/k/", "/mcp/k/"} {

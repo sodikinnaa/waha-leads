@@ -5,7 +5,7 @@
 | Kelompok | Kode | Status |
 | --- | --- | --- |
 | Kirim file, versi pertama | KF-01 sampai KF-05 | Selesai di kode; belum diuji dengan nomor WhatsApp asli |
-| Kirim file, menyusul | KF-06, KF-07 | Belum dikerjakan |
+| Kirim file lanjutan | KF-06, KF-07 | Selesai di kode; belum diuji dengan nomor WhatsApp asli |
 | Tanggal dibuat di tabel leads | US-01 | Belum dikerjakan |
 | Fitur yang sudah ada | US-02 sampai US-19 | Ada di kode |
 
@@ -49,7 +49,7 @@ Sebagai admin, saya ingin kirim file mengikuti jeda yang sama dengan teks, supay
 
 - [x] Jeda untuk kontak yang belum pernah membalas juga berlaku untuk file.
 
-## Kirim file: menyusul
+## Kirim file: lanjutan
 
 ### KF-06: File siap pakai
 

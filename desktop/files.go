@@ -61,31 +61,65 @@ func (a *App) raw(method, path, contentType string, body io.Reader) ([]byte, str
 	return raw, resp.Header.Get("Content-Type"), nil
 }
 
-// PrepareFile mengunggah file untuk pratinjau; belum terkirim.
-func (a *App) PrepareFile(to, caption, server, session, name string, data []byte) (*SendPreview, error) {
+// upload mengirim form multipart berisi satu file, lalu membaca balasan JSON.
+func (a *App) upload(path string, fields map[string]string, name string, data []byte, out any) error {
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
-	for k, v := range map[string]string{"to": to, "caption": caption, "server": server, "session": session} {
+	for k, v := range fields {
 		if err := mw.WriteField(k, v); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	part, err := mw.CreateFormFile("file", name)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := part.Write(data); err != nil {
-		return nil, err
+	if name != "" {
+		part, err := mw.CreateFormFile("file", name)
+		if err != nil {
+			return err
+		}
+		if _, err := part.Write(data); err != nil {
+			return err
+		}
 	}
 	if err := mw.Close(); err != nil {
-		return nil, err
+		return err
 	}
-	raw, _, err := a.raw(http.MethodPost, "/api/files/prepare", mw.FormDataContentType(), &body)
+	raw, _, err := a.raw(http.MethodPost, path, mw.FormDataContentType(), &body)
 	if err != nil {
-		return nil, err
+		return err
 	}
+	return json.Unmarshal(raw, out)
+}
+
+// PrepareFile mengunggah file untuk pratinjau; belum terkirim.
+func (a *App) PrepareFile(to, caption, server, session, name string, data []byte) (*SendPreview, error) {
 	var out SendPreview
-	return &out, json.Unmarshal(raw, &out)
+	return &out, a.upload("/api/files/prepare",
+		map[string]string{"to": to, "caption": caption, "server": server, "session": session}, name, data, &out)
+}
+
+// PrepareSavedFile: sama, memakai file yang sudah tersimpan di server.
+func (a *App) PrepareSavedFile(to, caption, server, session, id string) (*SendPreview, error) {
+	var out SendPreview
+	return &out, a.upload("/api/files/prepare",
+		map[string]string{"to": to, "caption": caption, "server": server, "session": session, "library_id": id}, "", nil, &out)
+}
+
+type SavedFile struct {
+	Attachment
+	Label string `json:"label"`
+}
+
+func (a *App) SavedFiles() ([]SavedFile, error) {
+	var out []SavedFile
+	return out, a.call(http.MethodGet, "/api/library", nil, &out)
+}
+
+func (a *App) AddSavedFile(label, name string, data []byte) (*SavedFile, error) {
+	var out SavedFile
+	return &out, a.upload("/api/library", map[string]string{"label": label}, name, data, &out)
+}
+
+func (a *App) DeleteSavedFile(id string) error {
+	return a.call(http.MethodDelete, "/api/library/"+url.PathEscape(id), nil, nil)
 }
 
 func (a *App) CancelMessage(code string) error {
