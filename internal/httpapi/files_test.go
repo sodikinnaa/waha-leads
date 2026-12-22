@@ -3,8 +3,13 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"image"
+	"image/png"
 	"io"
+	"math/rand"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -411,5 +416,69 @@ func TestUploadFileLewatMCP(t *testing.T) {
 	}
 	if len(e.waha.media) != 0 {
 		t.Fatal("upload tidak boleh mengirim apa pun")
+	}
+}
+
+// upload_file dengan base64: utuh diterima, rusak atau terpotong ditolak.
+func TestUploadFileBase64(t *testing.T) {
+	e := setup(t)
+	// Derau supaya PNG-nya besar (tidak mengecil saat dikompres), melewati
+	// batas bawaan request MCP 4 MB.
+	img := image.NewRGBA(image.Rect(0, 0, 1100, 1100))
+	rand.New(rand.NewSource(1)).Read(img.Pix)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	big := buf.Bytes()
+	if len(big) < 4<<20 {
+		t.Fatalf("gambar uji terlalu kecil: %d", len(big))
+	}
+	b64 := base64.StdEncoding.EncodeToString
+	upload := func(args map[string]any) (string, bool) {
+		_, out := e.callTool(t, "/mcp", "token-harian", "upload_file", args)
+		return resultText(t, out)
+	}
+
+	// Baris 76 huruf seperti keluaran perintah base64.
+	var wrapped strings.Builder
+	for s := b64(big); len(s) > 0; {
+		n := min(76, len(s))
+		wrapped.WriteString(s[:n] + "\n")
+		s = s[n:]
+	}
+	text, isErr := upload(map[string]any{"label": "Foto besar", "data_base64": wrapped.String()})
+	if isErr || !strings.Contains(text, `"name": "Foto besar.png"`) || !strings.Contains(text, fmt.Sprintf(`"size": %d`, len(big))) {
+		t.Fatalf("gambar besar: %.300s", text)
+	}
+	small := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	buf.Reset()
+	png.Encode(&buf, small)
+	tiny := append([]byte{}, buf.Bytes()...)
+	if text, isErr := upload(map[string]any{"label": "Data URI", "data_base64": "data:image/png;base64," + b64(tiny), "filename": "logo.png"}); isErr || !strings.Contains(text, `"name": "logo.png"`) {
+		t.Fatalf("data URI: %s", text)
+	}
+	if text, isErr := upload(map[string]any{"label": "PDF", "data_base64": strings.TrimRight(b64(pdfData), "=")}); isErr || !strings.Contains(text, `"name": "PDF.pdf"`) {
+		t.Fatalf("pdf tanpa padding: %s", text)
+	}
+
+	bad := map[string]map[string]any{
+		"rusak atau terpotong": {"data_base64": b64(tiny[:len(tiny)-20])},
+		"rusak":                {"data_base64": "bukan!!base64"},
+		"terpotong":            {"data_base64": b64(pdfData[:12])},
+		"format file":          {"data_base64": b64([]byte("halo"))},
+		"salah satu":           {},
+		"salah satu saja":      {"data_base64": b64(tiny), "url": "https://example.com/a.png"},
+		"data URI":             {"data_base64": "data:image/png,abc"},
+		"terlalu besar":        {"data_base64": strings.Repeat("A", app.MaxFileSize*4/3+8)},
+	}
+	for want, args := range bad {
+		args["label"] = "Gagal " + want
+		if text, isErr := upload(args); !isErr || !strings.Contains(text, want) {
+			t.Fatalf("harus ditolak %q: %.200s", want, text)
+		}
+	}
+	if got := e.mediaFiles(t, "library"); len(got) != 3 {
+		t.Fatalf("hanya 3 file yang boleh tersimpan: %v", got)
 	}
 }

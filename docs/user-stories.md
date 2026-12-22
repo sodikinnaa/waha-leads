@@ -64,6 +64,7 @@ Sebagai admin, saya ingin meminta Claude mengirim file yang sudah tersimpan, den
 Sebagai admin, saya ingin memberi Claude link file lalu memintanya disimpan, supaya tidak perlu membuka dashboard.
 
 - [x] `upload_file` menerima nama dan link `https`; link Google Drive yang dibagikan publik ikut didukung.
+- [x] `upload_file` juga menerima isi file sebagai base64; file rusak atau terpotong ditolak.
 - [x] Format dan batas ukuran sama seperti unggah dari dashboard.
 - [x] Menyimpan file tidak mengirim apa pun.
 - [x] Link ke alamat internal ditolak.
