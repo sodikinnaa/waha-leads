@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -359,5 +360,56 @@ func TestFileSiapKirimLewatMCP(t *testing.T) {
 	}
 	if text, isErr := tool("list_files", nil); isErr || strings.Contains(text, saved.ID) {
 		t.Fatalf("setelah dihapus: %s", text)
+	}
+}
+
+// upload_file: MCP memberi link, server yang mengunduh dan menyimpannya.
+func TestUploadFileLewatMCP(t *testing.T) {
+	e := setup(t)
+	src := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/unduh":
+			w.Header().Set("Content-Disposition", `attachment; filename="Daftar Harga.pdf"`)
+			w.Write(pdfData)
+		case "/brosur.png":
+			w.Write(pngData)
+		case "/halaman":
+			w.Write([]byte("<!DOCTYPE html><html>masuk dulu</html>"))
+		case "/besar":
+			w.Write(append(append([]byte{}, pdfData...), make([]byte, app.MaxFileSize)...))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer src.Close()
+	e.app.Fetcher = src.Client()
+
+	upload := func(args map[string]any) (string, bool) {
+		_, out := e.callTool(t, "/mcp", "token-harian", "upload_file", args)
+		return resultText(t, out)
+	}
+	for path, name := range map[string]string{"/unduh": "Daftar Harga.pdf", "/brosur.png": "brosur.png"} {
+		text, isErr := upload(map[string]any{"label": "Lewat link " + name, "url": src.URL + path})
+		if isErr || !strings.Contains(text, `"saved": true`) || !strings.Contains(text, `"name": "`+name+`"`) {
+			t.Fatalf("%s: %s", path, text)
+		}
+	}
+	for path, want := range map[string]string{"/halaman": "halaman web", "/besar": "terlalu besar", "/hilang": "HTTP 404"} {
+		if text, isErr := upload(map[string]any{"label": path, "url": src.URL + path}); !isErr || !strings.Contains(text, want) {
+			t.Fatalf("%s harus ditolak (%s): %s", path, want, text)
+		}
+	}
+	if text, isErr := upload(map[string]any{"label": "Lewat link brosur.png", "url": src.URL + "/brosur.png"}); !isErr || !strings.Contains(text, "sudah ada") {
+		t.Fatalf("nama dobel: %s", text)
+	}
+	if got := e.mediaFiles(t, "library"); len(got) != 2 {
+		t.Fatalf("hanya 2 file yang boleh tersimpan: %v", got)
+	}
+	_, out := e.callTool(t, "/mcp", "token-harian", "list_files", nil)
+	if text, _ := resultText(t, out); !strings.Contains(text, "Daftar Harga.pdf") || !strings.Contains(text, "brosur.png") {
+		t.Fatalf("list_files: %s", text)
+	}
+	if len(e.waha.media) != 0 {
+		t.Fatal("upload tidak boleh mengirim apa pun")
 	}
 }
