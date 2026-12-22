@@ -73,6 +73,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go a.RunAutoSend(ctx) // mati sendiri kalau auto kirim tidak dinyalakan
+	go a.RunRecap(ctx)    // rekap leads tiap jam ke grup; juga bawaannya mati
 	<-ctx.Done()
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

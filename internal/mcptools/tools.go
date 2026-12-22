@@ -1,8 +1,8 @@
 // Package mcptools mendaftarkan tools MCP.
 //
 // Ada dua server MCP:
-//   - harian (/mcp): chat dan leads, 10 tools.
-//   - admin (/mcp/admin): 10 tools harian + 4 tools kelola sesi.
+//   - harian (/mcp): chat, leads, auto kirim, dan rekap; 20 tools.
+//   - admin (/mcp/admin): tools harian + 5 tools kelola sesi.
 package mcptools
 
 import (
@@ -83,6 +83,7 @@ func NewServer(a *app.App, admin bool) *server.MCPServer {
 	s := server.NewMCPServer(name, "1.0.0+"+revision, server.WithToolCapabilities(false), server.WithInstructions(instr))
 	registerDaily(s, a)
 	registerAutoSendDaily(s, a)
+	registerRecap(s, a)
 	if admin {
 		registerAdmin(s, a)
 	}

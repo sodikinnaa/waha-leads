@@ -37,6 +37,9 @@ type fakeWAHA struct {
 	// Kiriman file (sendImage/sendFile); failMedia membuat WAHA menolak.
 	media     []map[string]any
 	failMedia bool
+	// Sesi yang dilaporkan mati, dan sesi yang pengirimannya ditolak WAHA.
+	down    map[string]bool
+	refused map[string]bool
 }
 
 func (f *fakeWAHA) handler(t *testing.T) http.Handler {
@@ -54,7 +57,11 @@ func (f *fakeWAHA) handler(t *testing.T) http.Handler {
 	mux.HandleFunc("GET /api/sessions/{name}", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		json.NewEncoder(w).Encode(map[string]any{"name": r.PathValue("name"), "status": "WORKING", "config": f.configs[r.PathValue("name")]})
+		status := "WORKING"
+		if f.down[r.PathValue("name")] {
+			status = "FAILED"
+		}
+		json.NewEncoder(w).Encode(map[string]any{"name": r.PathValue("name"), "status": status, "config": f.configs[r.PathValue("name")]})
 	})
 	mux.HandleFunc("PUT /api/sessions/{name}", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
@@ -105,6 +112,11 @@ func (f *fakeWAHA) handler(t *testing.T) http.Handler {
 		var body map[string]any
 		json.NewDecoder(r.Body).Decode(&body)
 		f.mu.Lock()
+		if name, _ := body["session"].(string); f.refused[name] {
+			f.mu.Unlock()
+			http.Error(w, `{"message":"bukan anggota grup"}`, 500)
+			return
+		}
 		f.sent = append(f.sent, body)
 		f.mu.Unlock()
 		json.NewEncoder(w).Encode(map[string]any{"id": "sent-1", "fromMe": true})
@@ -509,8 +521,8 @@ func TestToolCount(t *testing.T) {
 	count := func(admin bool) int {
 		return len(mcptools.NewServer(e.app, admin).ListTools())
 	}
-	if d, a := count(false), count(true); d != 18 || a != 23 {
-		t.Fatalf("jumlah tools harian=%d admin=%d, harusnya 18 dan 23", d, a)
+	if d, a := count(false), count(true); d != 20 || a != 25 {
+		t.Fatalf("jumlah tools harian=%d admin=%d, harusnya 20 dan 25", d, a)
 	}
 }
 
@@ -1417,10 +1429,10 @@ func TestMCPConnectorURL(t *testing.T) {
 		return resp.StatusCode, string(b)
 	}
 	count := func(body string) int { return strings.Count(body, `"inputSchema"`) }
-	if code, body := post("/mcp/k/token-harian"); code != 200 || count(body) != 18 {
+	if code, body := post("/mcp/k/token-harian"); code != 200 || count(body) != 20 {
 		t.Fatalf("harian lewat URL: %d, %d tools", code, count(body))
 	}
-	if code, body := post("/mcp/admin/k/token-admin"); code != 200 || count(body) != 23 {
+	if code, body := post("/mcp/admin/k/token-admin"); code != 200 || count(body) != 25 {
 		t.Fatalf("admin lewat URL: %d, %d tools", code, count(body))
 	}
 	for _, p := range []string{"/mcp/admin/k/token-harian", "/mcp/k/salah", "/mcp/admin/k/", "/mcp/k/"} {

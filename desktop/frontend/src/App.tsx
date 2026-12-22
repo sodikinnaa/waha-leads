@@ -11,11 +11,12 @@ import { FollowupsPage } from "@/pages/followups";
 import { LeadsPage } from "@/pages/leads";
 import { LoginPage } from "@/pages/login";
 import { McpPage } from "@/pages/mcp";
+import { RecapPage } from "@/pages/recap";
 import { ServersPage } from "@/pages/servers";
 import { StatsPage } from "@/pages/stats";
 import { TemplatesPage } from "@/pages/templates";
 
-type Page = "stats" | "chat" | "followups" | "leads" | "templates" | "files" | "autosend" | "accounts" | "servers" | "mcp";
+type Page = "stats" | "chat" | "followups" | "leads" | "templates" | "files" | "autosend" | "recap" | "accounts" | "servers" | "mcp";
 
 export default function App() {
   // Web: tetap masuk setelah refresh selama token di sessionStorage masih ada.
@@ -70,6 +71,7 @@ export default function App() {
     { id: "templates", label: "Template pesan" },
     { id: "files", label: "File siap kirim" },
     { id: "autosend", label: "Auto kirim" },
+    { id: "recap", label: "Rekap grup" },
     { id: "accounts", label: "Nomor WhatsApp" },
   ];
 
@@ -122,6 +124,7 @@ export default function App() {
           {page === "templates" && <TemplatesPage />}
           {page === "files" && <FilesPage />}
           {page === "autosend" && <AutoSendPage />}
+          {page === "recap" && <RecapPage />}
           {page === "accounts" && <AccountsPage onGoServers={() => setPage("servers")} />}
           {page === "servers" && <ServersPage onChanged={refreshServers} />}
           {page === "mcp" && <McpPage />}
