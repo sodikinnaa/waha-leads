@@ -176,7 +176,8 @@ export interface RecapConfig {
   session: string;
   /** Dicoba berurutan kalau nomor utama mati. */
   backups: { Server: string; Session: string }[];
-  chat_id: string;
+  /** Grup tujuan; tiap grup mendapat rekap yang sama. */
+  chat_ids: string[];
   start_hour: number;
   end_hour: number;
 }
@@ -189,6 +190,13 @@ export interface RecapLog {
   chat_id: string;
   ok: boolean;
   error?: string;
+}
+
+export interface RecapGroup {
+  id: string;
+  name: string;
+  /** Nomor kita yang menjadi anggota grup. */
+  sessions: { Server: string; Session: string }[];
 }
 
 export interface RecapStatus {
@@ -527,6 +535,8 @@ export interface Api {
   CheckNumbers(input: CheckInput): Promise<CheckReport>;
   RecapStatus(): Promise<RecapStatus>;
   SetRecap(cfg: RecapConfig): Promise<RecapStatus>;
+  /** Grup WhatsApp yang bisa dipilih sebagai tujuan rekap. */
+  RecapGroups(): Promise<{ groups: RecapGroup[]; warnings: string[] }>;
   /** Teks rekap saat ini; tidak mengirim apa pun. */
   RecapPreview(): Promise<{ text: string }>;
   /** Nomor yang tampil di halaman Chat: webhook sistem ini terpasang. */

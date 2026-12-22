@@ -76,7 +76,7 @@ func registerRecap(s *server.MCPServer, a *app.App) {
 	})
 
 	s.AddTool(mcp.NewTool("recap_history",
-		mcp.WithDescription("Riwayat kiriman rekap ke grup internal (hanya baca): jam, nomor pengirim, berhasil atau gagal beserta alasannya. Terbaru dulu."),
+		mcp.WithDescription("Riwayat kiriman rekap ke grup internal (hanya baca): jam, grup tujuan, nomor pengirim, berhasil atau gagal beserta alasannya. Terbaru dulu."),
 		mcp.WithString("session", mcp.Description("Opsional: hanya kiriman dari sesi ini.")),
 		mcp.WithString("day", mcp.Description("Opsional: tanggal WIB YYYY-MM-DD.")),
 		mcp.WithNumber("limit", mcp.Description("Default 20, maksimal 200.")),

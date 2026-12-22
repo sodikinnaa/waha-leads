@@ -457,7 +457,7 @@ func (a *App) SetAutoSend(cfg map[string]any) (any, error) {
 	return out, a.call(http.MethodPut, "/api/autosend", cfg, &out)
 }
 
-// RecapStatus, SetRecap, RecapPreview: rekap leads ke grup internal.
+// RecapStatus, SetRecap, RecapGroups, RecapPreview: rekap leads ke grup internal.
 func (a *App) RecapStatus() (any, error) {
 	var out any
 	return out, a.call(http.MethodGet, "/api/recap", nil, &out)
@@ -466,6 +466,11 @@ func (a *App) RecapStatus() (any, error) {
 func (a *App) SetRecap(cfg map[string]any) (any, error) {
 	var out any
 	return out, a.call(http.MethodPut, "/api/recap", cfg, &out)
+}
+
+func (a *App) RecapGroups() (any, error) {
+	var out any
+	return out, a.call(http.MethodGet, "/api/recap/groups", nil, &out)
 }
 
 func (a *App) RecapPreview() (any, error) {

@@ -112,7 +112,9 @@ func (f *fakeWAHA) handler(t *testing.T) http.Handler {
 		var body map[string]any
 		json.NewDecoder(r.Body).Decode(&body)
 		f.mu.Lock()
-		if name, _ := body["session"].(string); f.refused[name] {
+		name, _ := body["session"].(string)
+		chat, _ := body["chatId"].(string)
+		if f.refused[name] || f.refused[name+"|"+chat] {
 			f.mu.Unlock()
 			http.Error(w, `{"message":"bukan anggota grup"}`, 500)
 			return
@@ -165,6 +167,14 @@ func (f *fakeWAHA) handler(t *testing.T) http.Handler {
 		w.WriteHeader(201)
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		// /api/{session}/groups: polanya bentrok dengan /api/sessions/{name}.
+		if r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/groups") {
+			json.NewEncoder(w).Encode(map[string]any{
+				"120363415167558414@g.us": map[string]any{"subject": "All Sodikin Nomor"},
+				"99@g.us":                 map[string]any{"subject": "Sales"},
+			})
+			return
+		}
 		t.Errorf("endpoint WAHA tak terduga: %s %s", r.Method, r.URL.Path)
 		http.Error(w, "x", 404)
 	})

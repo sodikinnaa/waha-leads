@@ -1,7 +1,7 @@
 package app
 
 // Rekap leads otomatis: tiap jam (di jam aktif WIB) satu pesan ringkasan
-// dikirim lewat WAHA ke grup WhatsApp internal.
+// dikirim lewat WAHA ke grup-grup WhatsApp internal yang dipilih.
 //
 // Kiriman ini sengaja tidak lewat PrepareSend/ConfirmSend: tujuannya grup
 // sendiri, jadi tidak kena jeda kontak baru dan tidak dihitung di statistik.
@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -39,7 +40,8 @@ type RecapConfig struct {
 	Session string `json:"session"`
 	// Backups dicoba berurutan kalau nomor utama mati. Harus anggota grup.
 	Backups []store.Account `json:"backups"`
-	ChatID  string          `json:"chat_id"`
+	// ChatIDs: grup tujuan; tiap grup mendapat rekap yang sama.
+	ChatIDs []string `json:"chat_ids"`
 	// Jam aktif WIB: mulai <= jam < selesai.
 	StartHour int `json:"start_hour"`
 	EndHour   int `json:"end_hour"`
@@ -49,7 +51,7 @@ func defaultRecap() RecapConfig {
 	return RecapConfig{
 		Session: "sodikin-leads-4",
 		Backups: []store.Account{{Session: "sodikin-leads-4-realme-2"}, {Session: "sodikin-leads-2"}},
-		ChatID:  "120363415167558414@g.us", // grup "All Sodikin Nomor"
+		ChatIDs: []string{"120363415167558414@g.us"}, // grup "All Sodikin Nomor"
 		// Sama dengan jam auto kirim yang dipakai sekarang.
 		StartHour: 5, EndHour: 21,
 	}
@@ -58,6 +60,9 @@ func defaultRecap() RecapConfig {
 func (a *App) RecapConfig(ctx context.Context) (RecapConfig, error) {
 	cfg := defaultRecap()
 	_, err := a.Store.GetSetting(ctx, recapKey, &cfg)
+	if cfg.ChatIDs == nil {
+		cfg.ChatIDs = []string{}
+	}
 	if cfg.Backups == nil {
 		cfg.Backups = []store.Account{}
 	}
@@ -65,9 +70,19 @@ func (a *App) RecapConfig(ctx context.Context) (RecapConfig, error) {
 }
 
 func (a *App) SetRecapConfig(ctx context.Context, cfg RecapConfig) (RecapConfig, error) {
-	cfg.ChatID = strings.TrimSpace(cfg.ChatID)
-	if !strings.HasSuffix(cfg.ChatID, "@g.us") {
-		return cfg, errors.New("tujuan rekap harus chat id grup (diakhiri @g.us)")
+	chats := []string{}
+	for _, id := range cfg.ChatIDs {
+		id = strings.TrimSpace(id)
+		if !strings.HasSuffix(id, "@g.us") {
+			return cfg, errors.New("tujuan rekap harus chat id grup (diakhiri @g.us)")
+		}
+		if !slices.Contains(chats, id) {
+			chats = append(chats, id)
+		}
+	}
+	cfg.ChatIDs = chats
+	if cfg.Enabled && len(chats) == 0 {
+		return cfg, errors.New("pilih minimal satu grup sebelum menyalakan rekap")
 	}
 	if err := checkHours(cfg.StartHour, cfg.EndHour, "rekap"); err != nil {
 		return cfg, err
@@ -403,6 +418,72 @@ func splitMessage(s string, limit int) []string {
 	return append(out, s)
 }
 
+// ---- Daftar grup ----
+
+// RecapGroup: satu grup WhatsApp dan nomor kita yang menjadi anggotanya.
+type RecapGroup struct {
+	ID       string          `json:"id"`
+	Name     string          `json:"name"`
+	Sessions []store.Account `json:"sessions"`
+}
+
+// RecapGroups mengumpulkan grup dari nomor leads yang aktif (webhook
+// terpasang) serta nomor pengirim dan cadangan rekap. Sesi aplikasi lain di
+// server WAHA yang sama tidak dibaca. Hanya membaca.
+func (a *App) RecapGroups(ctx context.Context) ([]RecapGroup, []string, error) {
+	cfg, err := a.RecapConfig(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	senders := append([]store.Account{{Server: cfg.Server, Session: cfg.Session}}, cfg.Backups...)
+	byID := map[string]*RecapGroup{}
+	warn := []string{}
+	for _, acc := range a.Accounts(ctx) {
+		if acc.Error != "" {
+			warn = append(warn, fmt.Sprintf("server %s tidak bisa dihubungi", acc.Server))
+			continue
+		}
+		sender := slices.ContainsFunc(senders, func(s store.Account) bool {
+			return s.Session == acc.Session && (s.Server == "" || s.Server == acc.Server)
+		})
+		leadNumber := acc.Webhook == WebhookOn || acc.Webhook == WebhookOutdated
+		if acc.Status != "WORKING" || !(sender || leadNumber) {
+			continue
+		}
+		_, c, err := a.Client(acc.Server)
+		if err != nil {
+			return nil, nil, err
+		}
+		groups, err := c.Groups(ctx, acc.Session)
+		if err != nil {
+			warn = append(warn, fmt.Sprintf("grup %s tidak terbaca: %v", acc.Session, err))
+			continue
+		}
+		for _, g := range groups {
+			x := byID[g.ID]
+			if x == nil {
+				x = &RecapGroup{ID: g.ID}
+				byID[g.ID] = x
+			}
+			if x.Name == "" {
+				x.Name = g.Name
+			}
+			x.Sessions = append(x.Sessions, store.Account{Server: acc.Server, Session: acc.Session})
+		}
+	}
+	out := make([]RecapGroup, 0, len(byID))
+	for _, g := range byID {
+		out = append(out, *g)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if a, b := strings.ToLower(out[i].Name), strings.ToLower(out[j].Name); a != b {
+			return a < b
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, warn, nil
+}
+
 // ---- Jadwal & kirim ----
 
 type recapState struct {
@@ -410,6 +491,8 @@ type recapState struct {
 	Tries int    `json:"tries"`
 	Last  int64  `json:"last"`
 	Done  bool   `json:"done"`
+	// Pending: grup yang masih perlu dicoba ulang di jam ini; kosong = semua.
+	Pending []string `json:"pending,omitempty"`
 }
 
 // RunRecap memeriksa jadwal tiap menit sampai ctx selesai.
@@ -456,9 +539,14 @@ func (a *App) RecapTick(ctx context.Context) bool {
 		slog.Warn("rekap: simpan jadwal", "error", err)
 		return false
 	}
-	sent, retry := a.sendRecap(ctx, cfg, slot)
-	if retry {
-		st.Done = false
+	// Coba ulang hanya untuk grup yang pasti belum menerima.
+	targets := cfg.ChatIDs
+	if len(st.Pending) > 0 {
+		targets = slices.DeleteFunc(slices.Clone(targets), func(id string) bool { return !slices.Contains(st.Pending, id) })
+	}
+	sent, pending := a.sendRecap(ctx, cfg, targets, slot)
+	if len(pending) > 0 {
+		st.Done, st.Pending = false, pending
 		if err := a.Store.SetSetting(ctx, recapStateKey, st); err != nil {
 			slog.Warn("rekap: simpan jadwal", "error", err)
 		}
@@ -466,22 +554,40 @@ func (a *App) RecapTick(ctx context.Context) bool {
 	return sent
 }
 
-// sendRecap mencoba nomor utama lalu cadangan. retry=true kalau pasti tidak ada
-// yang terkirim, jadi aman dicoba lagi.
-func (a *App) sendRecap(ctx context.Context, cfg RecapConfig, slot string) (sent, retry bool) {
-	log := func(acc store.Account, ok bool, errText, text string) {
-		l := store.RecapLog{Slot: slot, Server: acc.Server, Session: acc.Session, ChatID: cfg.ChatID, OK: ok, Error: errText, Text: text}
-		if err := a.Store.LogRecap(ctx, l, a.now()); err != nil {
-			slog.Warn("rekap: gagal mencatat log", "error", err)
-		}
-		slog.Info("rekap leads", "nomor", acc.Server+"/"+acc.Session, "ok", ok, "error", errText)
-	}
+// sendRecap mengirim rekap ke tiap grup. pending = grup yang pasti belum
+// menerima apa pun, jadi aman dicoba lagi.
+func (a *App) sendRecap(ctx context.Context, cfg RecapConfig, chats []string, slot string) (sent bool, pending []string) {
 	r, err := a.Recap(ctx, "")
 	if err != nil {
-		log(store.Account{}, false, "gagal menyusun rekap: "+err.Error(), "")
-		return false, true
+		for _, chat := range chats {
+			a.logRecap(ctx, store.RecapLog{Slot: slot, ChatID: chat, Error: "gagal menyusun rekap: " + err.Error()})
+		}
+		return false, chats
 	}
 	parts := splitMessage(r.Text(), recapMaxLen)
+	for _, chat := range chats {
+		ok, retry := a.sendRecapTo(ctx, cfg, chat, parts, slot)
+		sent = sent || ok
+		if retry {
+			pending = append(pending, chat)
+		}
+	}
+	return sent, pending
+}
+
+func (a *App) logRecap(ctx context.Context, l store.RecapLog) {
+	if err := a.Store.LogRecap(ctx, l, a.now()); err != nil {
+		slog.Warn("rekap: gagal mencatat log", "error", err)
+	}
+	slog.Info("rekap leads", "nomor", l.Server+"/"+l.Session, "grup", l.ChatID, "ok", l.OK, "error", l.Error)
+}
+
+// sendRecapTo mencoba nomor utama lalu cadangan untuk satu grup; keanggotaan
+// tiap nomor bisa berbeda antar grup.
+func (a *App) sendRecapTo(ctx context.Context, cfg RecapConfig, chat string, parts []string, slot string) (sent, retry bool) {
+	log := func(acc store.Account, ok bool, errText, text string) {
+		a.logRecap(ctx, store.RecapLog{Slot: slot, Server: acc.Server, Session: acc.Session, ChatID: chat, OK: ok, Error: errText, Text: text})
+	}
 	done := 0 // bagian yang sudah terkirim; cadangan melanjutkan, tidak mengulang
 	unreachable := map[string]bool{}
 	for _, acc := range append([]store.Account{{Server: cfg.Server, Session: cfg.Session}}, cfg.Backups...) {
@@ -504,7 +610,7 @@ func (a *App) sendRecap(ctx context.Context, cfg RecapConfig, slot string) (sent
 			continue
 		}
 		for done < len(parts) {
-			if _, err = c.SendText(ctx, acc.Session, cfg.ChatID, parts[done]); err != nil {
+			if _, err = c.SendText(ctx, acc.Session, chat, parts[done]); err != nil {
 				break
 			}
 			log(acc, true, "", parts[done])

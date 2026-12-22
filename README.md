@@ -66,11 +66,11 @@ Di dashboard, halaman Chat: tombol lampiran, tarik-lepas, atau tempel. JPG, PNG,
 
 ## Rekap leads otomatis ke grup
 
-Tiap jam, di jam aktif WIB, server mengirim satu pesan rekap lewat WAHA ke grup WhatsApp internal. **Bawaannya mati**; nyalakan dari dashboard, menu *Rekap grup* (ada pratinjau yang tidak mengirim apa pun).
+Tiap jam, di jam aktif WIB, server mengirim satu pesan rekap lewat WAHA ke grup-grup WhatsApp internal yang dipilih. **Bawaannya mati**; nyalakan dari dashboard, menu *Rekap grup* (ada pratinjau yang tidak mengirim apa pun).
 
 - **Isi**: judul tanggal dan jam; satu baris per nomor kita (nomor HP, terkirim, gagal, balasan, STOP hari ini); total, minat/tidak minat, antrian, status auto kirim; lalu **Perlu di-follow up**.
 - **Leads terbuka** = status `membalas` atau `minat`, ditambah yang jadwal follow up-nya jatuh tempo (kecuali `deal`/`tidak_minat`). Kontak yang pernah membalas STOP dan nomor kita sendiri tidak ikut. Urut dari yang paling lama tidak ada pesan; "topik" adalah potongan pesan terakhir di chat itu. Balasan otomatis ikut terhitung sebagai balasan, jadi tandai `tidak_minat` leads yang sudah selesai supaya daftarnya tetap pendek.
-- **Pengaturan**: grup tujuan (bawaan "All Sodikin Nomor"), jam aktif (bawaan 05–21), nomor pengirim (bawaan `sodikin-leads-4`) dan cadangan berurutan (bawaan `sodikin-leads-4-realme-2`, `sodikin-leads-2`). Semuanya harus anggota grup. Cadangan dipakai kalau sesi utama tidak `WORKING` atau WAHA menolak kirim. Kalau koneksi ke WAHA putus di tengah kirim, tidak dikirim ulang supaya grup tidak dapat dobel. Kalau pasti tidak terkirim, dicoba lagi tiap 10 menit, paling banyak 3 kali per jam.
+- **Pengaturan**: grup tujuan, boleh lebih dari satu, dicentang dari daftar grup yang dibaca dari WAHA (bawaan "All Sodikin Nomor"), jam aktif (bawaan 05–21), nomor pengirim (bawaan `sodikin-leads-4`) dan cadangan berurutan (bawaan `sodikin-leads-4-realme-2`, `sodikin-leads-2`). Nomor yang mengirim harus anggota grupnya; tiap grup dicoba sendiri-sendiri, dan coba ulang hanya untuk grup yang belum menerima. Daftar grup dibaca dari nomor yang webhook-nya terpasang serta nomor pengirim dan cadangan. Cadangan dipakai kalau sesi utama tidak `WORKING` atau WAHA menolak kirim. Kalau koneksi ke WAHA putus di tengah kirim, tidak dikirim ulang supaya grup tidak dapat dobel. Kalau pasti tidak terkirim, dicoba lagi tiap 10 menit, paling banyak 3 kali per jam.
 - **Log**: tiap percobaan dicatat (disimpan 120 hari). Kiriman rekap tidak masuk statistik kirim dan tidak kena jeda kontak baru.
 - **MCP** (hanya baca): `recap` (semua nomor, atau satu lewat `session`/`phone`) dan `recap_history`.
 

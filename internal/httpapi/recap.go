@@ -33,6 +33,15 @@ func registerRecap(mux *http.ServeMux, a *app.App, adminOnly func(http.HandlerFu
 		}
 		status(w, r)
 	}))
+	// Daftar grup untuk dipilih sebagai tujuan.
+	mux.Handle("GET /api/recap/groups", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		groups, warnings, err := a.RecapGroups(r.Context())
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"groups": groups, "warnings": warnings})
+	}))
 	// Pratinjau hanya menyusun teks; tidak mengirim apa pun.
 	mux.Handle("GET /api/recap/preview", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		rec, err := a.Recap(r.Context(), "")

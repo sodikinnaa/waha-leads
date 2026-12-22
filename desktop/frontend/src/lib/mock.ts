@@ -88,10 +88,10 @@ let templates: Template[] = [
   { id: 2, name: "Tawaran demo", body: "Selamat siang Kak {nama}, boleh minta waktu 10 menit untuk demo sistemnya?" },
 ];
 let autosend: AutoSendConfig = { enabled: false, numbers: [{ Server: "vps1", Session: "nomor1" }, { Server: "vps1", Session: "nomor2", interval_minutes: 120, interval_max_minutes: 180, start_hour: 10, end_hour: 22 }], interval_minutes: 60, interval_max_minutes: 90, start_hour: 8, end_hour: 20 };
-let recap: RecapConfig = { enabled: false, server: "vps1", session: "nomor1", backups: [{ Server: "vps1", Session: "nomor2" }], chat_id: "120363000000000000@g.us", start_hour: 5, end_hour: 21 };
+let recap: RecapConfig = { enabled: false, server: "vps1", session: "nomor1", backups: [{ Server: "vps1", Session: "nomor2" }], chat_ids: ["120363000000000000@g.us"], start_hour: 5, end_hour: 21 };
 const recapStatus = () => ({
   config: structuredClone(recap),
-  history: [{ id: 1, at: new Date(Date.now() - 40 * 60_000).toISOString(), server: "vps1", session: "nomor1", chat_id: recap.chat_id, ok: true }],
+  history: [{ id: 1, at: new Date(Date.now() - 40 * 60_000).toISOString(), server: "vps1", session: "nomor1", chat_id: recap.chat_ids[0], ok: true }],
 });
 const autoEvents: AutoEvent[] = [
   { at: new Date(Date.now() - 50 * 60_000).toISOString(), server: "vps1", session: "nomor1", lead_id: 3, name: "Bimbel Cahaya", phone: "6281234567892", ok: true, message: "terkirim" },
@@ -538,6 +538,13 @@ export const mockApi: Api = {
     recap = structuredClone(cfg);
     return recapStatus();
   },
+  RecapGroups: async () => ({
+    groups: [
+      { id: "120363000000000000@g.us", name: "Tim internal", sessions: [{ Server: "vps1", Session: "nomor1" }, { Server: "vps1", Session: "nomor2" }] },
+      { id: "120363000000000001@g.us", name: "Sales", sessions: [{ Server: "vps1", Session: "nomor2" }] },
+    ],
+    warnings: [],
+  }),
   RecapPreview: async () => ({ text: "*Rekap Leads — contoh*\n\n*Per nomor (hari ini)*\n• nomor1 (6281111111111): terkirim 3, gagal 0, balasan 1, STOP 0" }),
   SetAutoSend: async (cfg) => {
     if (cfg.interval_minutes < 60) throw "jeda per nomor minimal 60 menit";

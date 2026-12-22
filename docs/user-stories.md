@@ -124,5 +124,5 @@ Belum diputuskan: apakah tabel juga perlu bisa diurutkan dari yang terbaru dibua
 ### Rekap grup
 
 - **US-20:** Sebagai admin, saya ingin rekap leads per nomor terkirim tiap jam ke grup internal, lengkap dengan leads yang perlu di-follow up, supaya tim tahu keadaan tanpa membuka dashboard.
-- **US-21:** Sebagai admin, saya ingin mengatur grup, jam aktif, dan nomor cadangan serta melihat log kirimannya, supaya rekap tetap jalan saat nomor utama mati.
+- **US-21:** Sebagai admin, saya ingin memilih satu atau beberapa grup dari daftar, mengatur jam aktif, dan nomor cadangan serta melihat log kirimannya, supaya rekap tetap jalan saat nomor utama mati.
 - **US-22:** Sebagai admin, saya ingin Claude bisa mengambil rekap per nomor dan riwayatnya, supaya bisa ditanyakan kapan saja.

@@ -2,6 +2,9 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,7 +41,7 @@ func TestRecap(t *testing.T) {
 	msg("e", "6281111111111", "nomor1", false, "tes antar nomor", now.Add(-time.Hour))
 
 	cfg, err := e.app.RecapConfig(ctx)
-	if err != nil || cfg.Enabled || cfg.ChatID != "120363415167558414@g.us" {
+	if err != nil || cfg.Enabled || !slices.Equal(cfg.ChatIDs, []string{"120363415167558414@g.us"}) {
 		t.Fatalf("bawaan: %+v %v", cfg, err)
 	}
 	cfg.Session, cfg.Backups = "nomor1", []store.Account{{Session: "nomor2"}}
@@ -55,7 +58,7 @@ func TestRecap(t *testing.T) {
 	if !e.app.RecapTick(ctx) || e.app.RecapTick(ctx) {
 		t.Fatal("harus terkirim tepat sekali per jam")
 	}
-	if len(e.waha.sent) != 1 || e.waha.sent[0]["session"] != "nomor1" || e.waha.sent[0]["chatId"] != cfg.ChatID {
+	if len(e.waha.sent) != 1 || e.waha.sent[0]["session"] != "nomor1" || e.waha.sent[0]["chatId"] != cfg.ChatIDs[0] {
 		t.Fatalf("kiriman: %+v", e.waha.sent)
 	}
 	text := e.waha.sent[0]["text"].(string)
@@ -128,6 +131,69 @@ func TestRecap(t *testing.T) {
 	}
 	if len(e.waha.sent) != 2 {
 		t.Fatal("tools MCP tidak boleh mengirim")
+	}
+}
+
+// Beberapa grup: keanggotaan tiap nomor bisa beda, dan coba ulang hanya untuk
+// grup yang belum menerima.
+func TestRecapBanyakGrup(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 22, 9, 0, 0, 0, app.WIB)
+	e.app.SetClock(func() time.Time { return now })
+
+	cfg, _ := e.app.RecapConfig(ctx)
+	cfg.Enabled, cfg.Session, cfg.Backups = true, "nomor1", []store.Account{{Session: "nomor2"}}
+	cfg.ChatIDs = []string{}
+	if _, err := e.app.SetRecapConfig(ctx, cfg); err == nil {
+		t.Fatal("tanpa grup tidak boleh dinyalakan")
+	}
+	cfg.ChatIDs = []string{"a@g.us", "6282000000001@c.us"}
+	if _, err := e.app.SetRecapConfig(ctx, cfg); err == nil {
+		t.Fatal("tujuan bukan grup harus ditolak")
+	}
+	cfg.ChatIDs = []string{"a@g.us", "b@g.us", "c@g.us", "a@g.us"}
+	saved, err := e.app.SetRecapConfig(ctx, cfg)
+	if err != nil || len(saved.ChatIDs) != 3 {
+		t.Fatalf("%+v %v", saved, err)
+	}
+	// b hanya bisa dari nomor2; c menolak semua nomor.
+	e.waha.refused = map[string]bool{"nomor1|b@g.us": true, "nomor1|c@g.us": true, "nomor2|c@g.us": true}
+	sent := func() (out []string) {
+		for _, m := range e.waha.sent {
+			out = append(out, m["session"].(string)+">"+m["chatId"].(string))
+		}
+		return out
+	}
+	if !e.app.RecapTick(ctx) || !slices.Equal(sent(), []string{"nomor1>a@g.us", "nomor2>b@g.us"}) {
+		t.Fatalf("kiriman pertama: %v", sent())
+	}
+	now = now.Add(10 * time.Minute)
+	e.waha.refused = nil
+	if !e.app.RecapTick(ctx) || !slices.Equal(sent()[2:], []string{"nomor1>c@g.us"}) {
+		t.Fatalf("coba ulang hanya untuk grup c: %v", sent())
+	}
+	now = now.Add(10 * time.Minute)
+	if e.app.RecapTick(ctx) {
+		t.Fatal("jam ini sudah selesai")
+	}
+
+	// Daftar grup untuk dashboard.
+	req, _ := http.NewRequest("GET", e.srv.URL+"/api/recap/groups", nil)
+	tok, _, _ := e.app.Store.CreateAdminSession(ctx, time.Hour)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out struct{ Groups []app.RecapGroup }
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Groups) != 2 || out.Groups[0].Name != "All Sodikin Nomor" || out.Groups[1].ID != "99@g.us" ||
+		len(out.Groups[0].Sessions) != 1 || out.Groups[0].Sessions[0].Session != "nomor1" {
+		t.Fatalf("daftar grup: %+v", out.Groups)
 	}
 }
 

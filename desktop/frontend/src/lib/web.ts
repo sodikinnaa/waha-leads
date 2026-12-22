@@ -164,6 +164,7 @@ export const webApi: Api = {
   SetAutoSend: (cfg) => request("PUT", "/api/autosend", cfg),
   RecapStatus: () => request("GET", "/api/recap"),
   SetRecap: (cfg) => request("PUT", "/api/recap", cfg),
+  RecapGroups: () => request("GET", "/api/recap/groups"),
   RecapPreview: () => request("GET", "/api/recap/preview"),
   CheckNumbers: (input) => request("POST", "/api/numbers/check", input),
   PrepareMessage: (to, text, server, session) => request("POST", "/api/messages/prepare", { to, text, server, session }),

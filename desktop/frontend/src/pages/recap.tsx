@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label, NativeSelect } from "@/components/ui/input";
 import { accountLabel, useAccounts } from "@/lib/accounts";
-import { api, errorText, type RecapConfig, type RecapStatus } from "@/lib/api";
+import { api, errorText, type RecapConfig, type RecapGroup, type RecapStatus } from "@/lib/api";
 import { useGuard } from "@/lib/session";
 
 const time = (iso: string) =>
@@ -15,6 +15,8 @@ export function RecapPage() {
   const [st, setSt] = useState<RecapStatus | null>(null);
   const [cfg, setCfg] = useState<RecapConfig | null>(null);
   const [preview, setPreview] = useState("");
+  const [groups, setGroups] = useState<RecapGroup[] | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -27,6 +29,20 @@ export function RecapPage() {
       .then(apply)
       .catch((e) => setError(errorText(e)));
   }, [guard, apply]);
+
+  const loadGroups = useCallback(() => {
+    setGroups(null);
+    guard(api.RecapGroups())
+      .then((r) => {
+        setGroups(r.groups ?? []);
+        setWarnings(r.warnings ?? []);
+      })
+      .catch((e) => {
+        setGroups([]);
+        setWarnings([errorText(e)]);
+      });
+  }, [guard]);
+  useEffect(loadGroups, [loadGroups]);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -50,7 +66,20 @@ export function RecapPage() {
   const numbers = accounts.filter((a) => a.session);
   const main = numbers.find((a) => same(cfg.server, cfg.session, a));
   const mainValue = main ? key(main.server, main.session!) : cfg.session ? key(cfg.server, cfg.session) : "";
-  const save = (next: RecapConfig) => run(async () => apply(await guard(api.SetRecap(next))));
+  // Nomor kirim atau cadangan berubah bisa mengubah daftar grup.
+  const save = (next: RecapConfig) =>
+    run(async () => {
+      apply(await guard(api.SetRecap(next)));
+      loadGroups();
+    });
+  // Grup terpilih yang tidak ada di daftar (mis. nomornya sedang mati) tetap tampil.
+  const rows: RecapGroup[] = [
+    ...(groups ?? []),
+    ...(groups ? cfg.chat_ids.filter((id) => !groups.some((g) => g.id === id)).map((id) => ({ id, name: "", sessions: [] })) : []),
+  ];
+  const groupName = (id: string) => groups?.find((g) => g.id === id)?.name || id;
+  const toggleGroup = (id: string) =>
+    setCfg({ ...cfg, chat_ids: cfg.chat_ids.includes(id) ? cfg.chat_ids.filter((c) => c !== id) : [...cfg.chat_ids, id] });
 
   return (
     <div className="flex h-full min-w-0 flex-col">
@@ -61,7 +90,7 @@ export function RecapPage() {
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <div className="max-w-[760px] space-y-4">
           <p className="text-sm text-ink-3">
-            Tiap jam, di jam aktif (WIB), satu pesan rekap leads dikirim ke grup WhatsApp internal. Nomor pengirim dan cadangan harus anggota grup.
+            Tiap jam, di jam aktif (WIB), satu pesan rekap leads dikirim ke tiap grup yang dipilih. Hanya nomor pengirim atau cadangan yang menjadi anggota grup yang bisa mengirim ke sana.
           </p>
           <div>
             <Label htmlFor="rc-main">Nomor pengirim</Label>
@@ -113,11 +142,29 @@ export function RecapPage() {
                 ))}
             </NativeSelect>
           </div>
-          <div className="grid grid-cols-[1fr_110px_110px] gap-2">
-            <div>
-              <Label htmlFor="rc-chat">Chat id grup</Label>
-              <Input id="rc-chat" value={cfg.chat_id} onChange={(e) => setCfg({ ...cfg, chat_id: e.target.value })} />
-            </div>
+          <fieldset>
+            <legend className="text-sm text-ink-2">Grup tujuan ({cfg.chat_ids.length} dipilih)</legend>
+            {groups === null ? (
+              <p className="text-sm text-ink-3">Memuat daftar grup…</p>
+            ) : (
+              <div className="max-h-64 space-y-1 overflow-y-auto rounded-[7px] border border-line p-2">
+                {rows.length === 0 && <p className="text-sm text-ink-3">Belum ada grup yang terbaca.</p>}
+                {rows.map((g) => (
+                  <label key={g.id} className="flex items-center gap-2">
+                    <input type="checkbox" checked={cfg.chat_ids.includes(g.id)} onChange={() => toggleGroup(g.id)} />
+                    <span className="truncate">{g.name || g.id}</span>
+                    <span className="ml-auto text-sm text-ink-3">{g.sessions.map((s) => s.Session).join(", ") || "tidak terbaca"}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+            {warnings.map((w) => (
+              <p key={w} className="text-sm text-warn">
+                {w}
+              </p>
+            ))}
+          </fieldset>
+          <div className="grid grid-cols-[110px_110px] gap-2">
             <div>
               <Label htmlFor="rc-start">Mulai (jam)</Label>
               <Input id="rc-start" type="number" min={0} max={23} value={cfg.start_hour} onChange={(e) => setCfg({ ...cfg, start_hour: Number(e.target.value) })} />
@@ -151,6 +198,7 @@ export function RecapPage() {
                   <li key={h.id} className="flex gap-2">
                     <span className="tabular w-28 shrink-0 text-ink-3">{time(h.at)}</span>
                     <span className="w-44 shrink-0 truncate">{h.session || "-"}</span>
+                    <span className="w-44 shrink-0 truncate">{groupName(h.chat_id)}</span>
                     <span className={h.ok ? "text-accent" : "text-warn"}>{h.ok ? "terkirim" : h.error}</span>
                   </li>
                 ))}
