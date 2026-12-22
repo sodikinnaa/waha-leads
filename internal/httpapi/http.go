@@ -119,6 +119,7 @@ func Handler(a *app.App) http.Handler {
 	}
 	registerAutoSend(mux, a, adminOnly)
 	registerStats(mux, a, adminOnly)
+	registerRecap(mux, a, adminOnly)
 	registerInbox(mux, a, adminOnly)
 	registerFiles(mux, a, adminOnly)
 	mux.Handle("POST /api/admin/logout", adminOnly(func(w http.ResponseWriter, r *http.Request) {

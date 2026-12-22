@@ -13,8 +13,8 @@ WhatsApp ──► WAHA (beberapa server, beberapa nomor) ──webhook──►
 
 | Endpoint | Token | Tools |
 | --- | --- | --- |
-| `/mcp` | `MCP_TOKEN` | 18 tools harian |
-| `/mcp/admin` | `MCP_ADMIN_TOKEN` atau token login admin | 18 tools harian + 5 tools admin |
+| `/mcp` | `MCP_TOKEN` | 20 tools harian |
+| `/mcp/admin` | `MCP_ADMIN_TOKEN` atau token login admin | 20 tools harian + 5 tools admin |
 
 Harian:
 
@@ -32,7 +32,7 @@ Harian:
 
 Admin: `create_session` (buat nomor baru + QR), `get_qr`, `restart_session`, `set_webhook` dan `stop_session` (keduanya wajib `confirm=true`).
 
-Juga `list_templates`, `render_template`, `autosend_status`, `stats`, `check_numbers`, `list_files`, dan `upload_file` (dijelaskan di bawah).
+Juga `list_templates`, `render_template`, `autosend_status`, `stats`, `check_numbers`, `list_files`, `upload_file`, `recap`, dan `recap_history` (dijelaskan di bawah).
 
 **Automation di MCP hanya-baca.** Lewat MCP hanya bisa melihat: `list_templates`, `render_template`, `autosend_status` (nomor pengirim, jeda, jam aktif, antrian, log), `stats` (ringkasan monitoring harian), dan `list_leads ada_pesan=true` (leads yang sudah dipasangi pesan). Mengubah template, memasang pesan ke leads, dan menyalakan/mematikan rotator hanya dari dashboard. `update_lead` tidak menerima `draft`, dan kolom `pesan`/`template` di `import_leads` lewat MCP diabaikan.
 
@@ -63,6 +63,16 @@ Status leads: `belum_dichat`, `sudah_dichat`, `membalas`, `minat`, `tidak_minat`
 Di dashboard, halaman Chat: tombol lampiran, tarik-lepas, atau tempel. JPG, PNG, atau PDF, maksimal 16 MB, satu file per pesan. Ada pratinjau sebelum terkirim, dan jeda kontak baru berlaku sama seperti teks. File yang terkirim disimpan di `media/` di sebelah database (ikut dibackup bersama folder `data/`) dan tidak dihapus otomatis. Auto kirim belum bisa mengirim file.
 
 **File siap kirim.** Menu *File siap kirim* menyimpan file yang sering dipakai (brosur, price list). Pilih dari Chat lewat tombol *File tersimpan*, atau lewat MCP: `list_files`, lalu `send_message` dengan `file_id` (`text` jadi caption), pratinjau dulu dan kirim dengan `confirm_code`. Lewat MCP juga bisa menambah file dengan `upload_file` (`label`, lalu `url` atau `data_base64`): server mengunduh dari link `https` publik, termasuk link Google Drive yang aksesnya "siapa saja yang memiliki link". Alamat internal ditolak. `upload_file` juga menerima `data_base64` (base64 polos atau data URI, misalnya keluaran perintah `base64 gambar.png`) sebagai pengganti `url`; file yang rusak atau terpotong ditolak. Base64 diketik ke dalam pemanggilan tool oleh klien MCP, jadi praktis untuk skrip atau otomasi dan file kecil; gambar yang hanya dilampirkan di chat Claude tidak otomatis menjadi base64. Menghapus file hanya dari dashboard.
+
+## Rekap leads otomatis ke grup
+
+Tiap jam, di jam aktif WIB, server mengirim satu pesan rekap lewat WAHA ke grup-grup WhatsApp internal yang dipilih. **Bawaannya mati**; nyalakan dari dashboard, menu *Rekap grup* (ada pratinjau yang tidak mengirim apa pun).
+
+- **Isi**: judul tanggal dan jam; satu baris per nomor kita (nomor HP, terkirim, gagal, balasan, STOP hari ini); total, minat/tidak minat, antrian, status auto kirim; lalu **Perlu di-follow up**.
+- **Leads terbuka** = status `membalas` atau `minat`, ditambah yang jadwal follow up-nya jatuh tempo (kecuali `deal`/`tidak_minat`). Kontak yang pernah membalas STOP dan nomor kita sendiri tidak ikut. Urut dari yang paling lama tidak ada pesan; "topik" adalah potongan pesan terakhir di chat itu. Balasan otomatis ikut terhitung sebagai balasan, jadi tandai `tidak_minat` leads yang sudah selesai supaya daftarnya tetap pendek.
+- **Pengaturan**: grup tujuan, boleh lebih dari satu, dicentang dari daftar grup yang dibaca dari WAHA (bawaan "All Sodikin Nomor"), jam aktif (bawaan 05–21), nomor pengirim (bawaan `sodikin-leads-4`) dan cadangan berurutan (bawaan `sodikin-leads-4-realme-2`, `sodikin-leads-2`). Nomor yang mengirim harus anggota grupnya; tiap grup dicoba sendiri-sendiri, dan coba ulang hanya untuk grup yang belum menerima. Daftar grup dibaca dari nomor yang webhook-nya terpasang serta nomor pengirim dan cadangan. Cadangan dipakai kalau sesi utama tidak `WORKING` atau WAHA menolak kirim. Kalau koneksi ke WAHA putus di tengah kirim, tidak dikirim ulang supaya grup tidak dapat dobel. Kalau pasti tidak terkirim, dicoba lagi tiap 10 menit, paling banyak 3 kali per jam.
+- **Log**: tiap percobaan dicatat (disimpan 120 hari). Kiriman rekap tidak masuk statistik kirim dan tidak kena jeda kontak baru.
+- **MCP** (hanya baca): `recap` (semua nomor, atau satu lewat `session`/`phone`) dan `recap_history`.
 
 ## Menjalankan di server (production)
 

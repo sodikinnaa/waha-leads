@@ -169,6 +169,41 @@ export interface AutoSendStatus {
   events: AutoEvent[];
 }
 
+/** Rekap leads tiap jam ke grup WhatsApp internal. */
+export interface RecapConfig {
+  enabled: boolean;
+  server: string;
+  session: string;
+  /** Dicoba berurutan kalau nomor utama mati. */
+  backups: { Server: string; Session: string }[];
+  /** Grup tujuan; tiap grup mendapat rekap yang sama. */
+  chat_ids: string[];
+  start_hour: number;
+  end_hour: number;
+}
+
+export interface RecapLog {
+  id: number;
+  at: string;
+  server?: string;
+  session?: string;
+  chat_id: string;
+  ok: boolean;
+  error?: string;
+}
+
+export interface RecapGroup {
+  id: string;
+  name: string;
+  /** Nomor kita yang menjadi anggota grup. */
+  sessions: { Server: string; Session: string }[];
+}
+
+export interface RecapStatus {
+  config: RecapConfig;
+  history: RecapLog[];
+}
+
 export interface NumberCheck {
   input: string;
   phone?: string;
@@ -498,6 +533,12 @@ export interface Api {
   AutoSendStatus(): Promise<AutoSendStatus>;
   SetAutoSend(cfg: AutoSendConfig): Promise<AutoSendStatus>;
   CheckNumbers(input: CheckInput): Promise<CheckReport>;
+  RecapStatus(): Promise<RecapStatus>;
+  SetRecap(cfg: RecapConfig): Promise<RecapStatus>;
+  /** Grup WhatsApp yang bisa dipilih sebagai tujuan rekap. */
+  RecapGroups(): Promise<{ groups: RecapGroup[]; warnings: string[] }>;
+  /** Teks rekap saat ini; tidak mengirim apa pun. */
+  RecapPreview(): Promise<{ text: string }>;
   /** Nomor yang tampil di halaman Chat: webhook sistem ini terpasang. */
   InboxAccounts(): Promise<Account[]>;
   /** session "" = semua nomor Chat. */
