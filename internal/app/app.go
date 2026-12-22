@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"sort"
 	"strings"
@@ -36,6 +37,9 @@ type App struct {
 	autoRotor  int
 	// CheckGap: jeda antarcek nomor supaya tidak membanjiri WhatsApp.
 	CheckGap time.Duration
+	// Fetcher mengunduh file dari link (upload_file). Bawaannya hanya mau
+	// menghubungi alamat publik; diganti di tes.
+	Fetcher *http.Client
 
 	srvMu   sync.RWMutex
 	clients map[string]*waha.Client
@@ -51,7 +55,7 @@ type App struct {
 // New membuat App dan memuat server dari database. Server di config.yaml
 // yang belum ada di database dimasukkan dulu (isian awal).
 func New(ctx context.Context, cfg *config.Config, st *store.Store, box *secret.Box) (*App, error) {
-	a := &App{Cfg: cfg, Store: st, Box: box, clients: map[string]*waha.Client{}, now: time.Now, pending: map[string]pendingSend{}, CheckGap: 700 * time.Millisecond}
+	a := &App{Cfg: cfg, Store: st, Box: box, clients: map[string]*waha.Client{}, now: time.Now, pending: map[string]pendingSend{}, CheckGap: 700 * time.Millisecond, Fetcher: safeFetcher()}
 	for _, s := range cfg.Servers {
 		enc, err := box.Encrypt(s.APIKey)
 		if err != nil {

@@ -5,7 +5,7 @@
 | Kelompok | Kode | Status |
 | --- | --- | --- |
 | Kirim file, versi pertama | KF-01 sampai KF-05 | Selesai di kode; belum diuji dengan nomor WhatsApp asli |
-| Kirim file lanjutan | KF-06, KF-07 | Selesai di kode; belum diuji dengan nomor WhatsApp asli |
+| Kirim file lanjutan | KF-06 sampai KF-08 | Selesai di kode; belum diuji dengan nomor WhatsApp asli |
 | Tanggal dibuat di tabel leads | US-01 | Belum dikerjakan |
 | Fitur yang sudah ada | US-02 sampai US-19 | Ada di kode |
 
@@ -58,6 +58,15 @@ Sebagai admin, saya ingin menyimpan file yang sering dikirim, supaya tidak mengu
 ### KF-07: Kirim file lewat Claude
 
 Sebagai admin, saya ingin meminta Claude mengirim file yang sudah tersimpan, dengan pratinjau dan persetujuan saya dulu, supaya follow up lebih cepat.
+
+### KF-08: Tambah file lewat Claude
+
+Sebagai admin, saya ingin memberi Claude link file lalu memintanya disimpan, supaya tidak perlu membuka dashboard.
+
+- [x] `upload_file` menerima nama dan link `https`; link Google Drive yang dibagikan publik ikut didukung.
+- [x] Format dan batas ukuran sama seperti unggah dari dashboard.
+- [x] Menyimpan file tidak mengirim apa pun.
+- [x] Link ke alamat internal ditolak.
 
 ### Di luar cakupan
 

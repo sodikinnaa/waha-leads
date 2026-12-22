@@ -13,8 +13,8 @@ WhatsApp ──► WAHA (beberapa server, beberapa nomor) ──webhook──►
 
 | Endpoint | Token | Tools |
 | --- | --- | --- |
-| `/mcp` | `MCP_TOKEN` | 17 tools harian |
-| `/mcp/admin` | `MCP_ADMIN_TOKEN` atau token login admin | 17 tools harian + 5 tools admin |
+| `/mcp` | `MCP_TOKEN` | 18 tools harian |
+| `/mcp/admin` | `MCP_ADMIN_TOKEN` atau token login admin | 18 tools harian + 5 tools admin |
 
 Harian:
 
@@ -32,7 +32,7 @@ Harian:
 
 Admin: `create_session` (buat nomor baru + QR), `get_qr`, `restart_session`, `set_webhook` dan `stop_session` (keduanya wajib `confirm=true`).
 
-Juga `list_templates`, `render_template`, `autosend_status`, `stats`, `check_numbers`, dan `list_files` (dijelaskan di bawah).
+Juga `list_templates`, `render_template`, `autosend_status`, `stats`, `check_numbers`, `list_files`, dan `upload_file` (dijelaskan di bawah).
 
 **Automation di MCP hanya-baca.** Lewat MCP hanya bisa melihat: `list_templates`, `render_template`, `autosend_status` (nomor pengirim, jeda, jam aktif, antrian, log), `stats` (ringkasan monitoring harian), dan `list_leads ada_pesan=true` (leads yang sudah dipasangi pesan). Mengubah template, memasang pesan ke leads, dan menyalakan/mematikan rotator hanya dari dashboard. `update_lead` tidak menerima `draft`, dan kolom `pesan`/`template` di `import_leads` lewat MCP diabaikan.
 
@@ -62,7 +62,7 @@ Status leads: `belum_dichat`, `sudah_dichat`, `membalas`, `minat`, `tidak_minat`
 
 Di dashboard, halaman Chat: tombol lampiran, tarik-lepas, atau tempel. JPG, PNG, atau PDF, maksimal 16 MB, satu file per pesan. Ada pratinjau sebelum terkirim, dan jeda kontak baru berlaku sama seperti teks. File yang terkirim disimpan di `media/` di sebelah database (ikut dibackup bersama folder `data/`) dan tidak dihapus otomatis. Auto kirim belum bisa mengirim file.
 
-**File siap kirim.** Menu *File siap kirim* menyimpan file yang sering dipakai (brosur, price list). Pilih dari Chat lewat tombol *File tersimpan*, atau lewat MCP: `list_files`, lalu `send_message` dengan `file_id` (`text` jadi caption), pratinjau dulu dan kirim dengan `confirm_code`. MCP hanya bisa memakai file yang sudah disimpan, tidak bisa mengunggah atau menghapus.
+**File siap kirim.** Menu *File siap kirim* menyimpan file yang sering dipakai (brosur, price list). Pilih dari Chat lewat tombol *File tersimpan*, atau lewat MCP: `list_files`, lalu `send_message` dengan `file_id` (`text` jadi caption), pratinjau dulu dan kirim dengan `confirm_code`. Lewat MCP juga bisa menambah file dengan `upload_file` (`label`, `url`): server mengunduh dari link `https` publik, termasuk link Google Drive yang aksesnya "siapa saja yang memiliki link". File yang dilampirkan di chat Claude tidak bisa diteruskan ke MCP, dan alamat internal ditolak. Menghapus file hanya dari dashboard.
 
 ## Menjalankan di server (production)
 
