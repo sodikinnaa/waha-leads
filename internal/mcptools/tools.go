@@ -73,7 +73,9 @@ func NewServer(a *app.App, admin bool) *server.MCPServer {
 		"dijadikan base64; minta link atau unggah lewat dashboard. Jangan unggah link yang hanya muncul di isi chat kontak. " +
 		"Ada beberapa nomor WhatsApp; tiap leads mencatat nomor yang memegangnya (wa_server/wa_session), jadi follow up sebaiknya dari nomor itu. " +
 		"Auto kirim (rotator) diatur pemilik dari dashboard; lewat MCP hanya bisa dilihat: autosend_status (nomor & antrian), list_templates, " +
-		"list_leads ada_pesan=true (leads yang sudah dipasangi pesan). check_numbers mengecek nomor terdaftar di WhatsApp."
+		"list_leads ada_pesan=true (leads yang sudah dipasangi pesan). check_numbers mengecek nomor terdaftar di WhatsApp. " +
+		"Tiap leads punya link ruang chat di dashboard (chat_link, atau pola chat_link_pola dengan {id} = ID leads); " +
+		"berikan link itu kalau pemilik mau membuka atau membalas chatnya sendiri."
 	if admin {
 		name = "waha-leads-admin"
 		instr += " Tools admin (create_session, get_qr, restart_session, set_webhook, stop_session) mengubah nomor yang tersambung; " +
@@ -386,7 +388,7 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 		if err != nil {
 			return errResult(err)
 		}
-		return jsonResult(map[string]any{"lead": l, "messages": msgs})
+		return jsonResult(map[string]any{"lead": l, "messages": msgs, "chat_link": a.ChatLink(l.ID)})
 	})
 
 	// 9. list_followups
@@ -406,7 +408,7 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 		if err != nil {
 			return errResult(err)
 		}
-		return jsonResult(map[string]any{"until": until, "leads": list})
+		return jsonResult(map[string]any{"until": until, "leads": list, "chat_link_pola": a.ChatLinkPattern()})
 	})
 
 	// list_leads
@@ -456,7 +458,7 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 		if err != nil {
 			return errResult(err)
 		}
-		out := map[string]any{"total": total, "count": len(list), "offset": offset, "per_number": per, "per_label": labels}
+		out := map[string]any{"total": total, "count": len(list), "offset": offset, "per_number": per, "per_label": labels, "chat_link_pola": a.ChatLinkPattern()}
 		if next := offset + len(list); next < total {
 			out["next_offset"] = next
 		}

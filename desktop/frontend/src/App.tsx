@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, isMock, isWeb } from "@/lib/api";
 import { hasWebSession } from "@/lib/web";
+import { leadFromHash } from "@/lib/chatlink";
 import { SessionContext } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { AccountsPage } from "@/pages/accounts";
@@ -22,7 +23,16 @@ export default function App() {
   // Web: tetap masuk setelah refresh selama token di sessionStorage masih ada.
   const [authed, setAuthed] = useState(() => isWeb && hasWebSession());
   const [notice, setNotice] = useState("");
-  const [page, setPage] = useState<Page>("followups");
+  const [page, setPage] = useState<Page>(() => (leadFromHash() ? "chat" : "followups"));
+
+  // Link #chat/<id> yang dibuka di tab yang sama: pindah ke halaman Chat.
+  useEffect(() => {
+    const onHash = () => {
+      if (leadFromHash()) setPage("chat");
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
   const [followCount, setFollowCount] = useState<number | null>(null);
   const [serverCount, setServerCount] = useState<number | null>(null);
 
@@ -87,7 +97,11 @@ export default function App() {
             {[...nav, { id: "servers" as Page, label: "Server WAHA", badge: null }, { id: "mcp" as Page, label: "Akses MCP", badge: null }].map((n) => (
               <button
                 key={n.id}
-                onClick={() => setPage(n.id)}
+                onClick={() => {
+                  // Pindah menu: lupakan link chat supaya tidak terbuka lagi sendiri.
+                  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+                  setPage(n.id);
+                }}
                 className={cn(
                   "flex w-full items-center rounded-[5px] px-2 py-1.5 text-left",
                   n.id === "servers" && "!mt-5",

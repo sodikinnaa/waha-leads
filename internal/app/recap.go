@@ -139,6 +139,8 @@ type RecapFollowup struct {
 	Topic   string `json:"topik,omitempty"`
 	// LastFrom: "leads" = menunggu balasan kita, "kita" = menunggu mereka.
 	LastFrom string `json:"pesan_terakhir_dari,omitempty"`
+	// Link ruang chat di dashboard (hanya di JSON, tidak di pesan grup).
+	ChatLink string `json:"chat_link,omitempty"`
 }
 
 type Recap struct {
@@ -278,7 +280,7 @@ func (a *App) Recap(ctx context.Context, day string) (*Recap, error) {
 			continue
 		}
 		f := RecapFollowup{ID: l.ID, Name: oneLine(l.Name, 60), Phone: l.Phone, Status: l.Status,
-			Server: l.WAServer, Session: l.WASession, Topic: oneLine(l.LastBody, 90)}
+			Server: l.WAServer, Session: l.WASession, Topic: oneLine(l.LastBody, 90), ChatLink: a.ChatLink(l.ID)}
 		if at := max(l.LastInboundAt, l.LastOutboundAt); at > 0 {
 			f.LastAt = time.Unix(at, 0).In(WIB).Format(time.RFC3339)
 			f.LastFrom = "leads"

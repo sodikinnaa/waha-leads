@@ -168,7 +168,7 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema); err != nil {
+	if _, err := db.Exec(schema + quickReplySchema); err != nil {
 		return nil, fmt.Errorf("migrasi database: %w", err)
 	}
 	if err := migrateLeadAccount(db); err != nil {
@@ -575,6 +575,8 @@ type Message struct {
 	TS      int64  `json:"ts"`
 	// File: lampiran yang kita kirim lewat sistem ini.
 	File *Attachment `json:"file,omitempty"`
+	// Key: bagian unik ID pesan WAHA, untuk membuang pesan dobel.
+	Key string `json:"-"`
 }
 
 // RecordMessage menyimpan pesan dari webhook dan memperbarui leads yang
@@ -658,9 +660,10 @@ func (s *Store) LeadMessages(ctx context.Context, leadID int64, limit int) ([]Me
 		if err := rows.Scan(&id, &m.Server, &m.Session, &m.ChatID, &m.FromMe, &m.Body, &m.TS); err != nil {
 			return nil, err
 		}
-		out = append(out, m)
 		// id = "server|session|idWAHA"
-		keys = append(keys, waha.MessageKey(strings.TrimPrefix(id, m.Server+"|"+m.Session+"|")))
+		m.Key = waha.MessageKey(strings.TrimPrefix(id, m.Server+"|"+m.Session+"|"))
+		out = append(out, m)
+		keys = append(keys, m.Key)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

@@ -1943,6 +1943,37 @@ func TestInbox(t *testing.T) {
 	if code := call("GET", "/api/inbox/messages?server=vps1&session=nomor1&chat=99887766%40lid", nil, &room); code != 200 || room.Lead == nil || room.Lead.Name != "Bimbel A" {
 		t.Fatalf("chat @lid harus ketemu leads-nya: %d %+v", code, room.Lead)
 	}
+	// Balasan yang hanya tercatat webhook lewat ID @lid tetap muncul di chat nomornya,
+	// sekali saja, dan pesan leads dari nomor kita yang lain tidak ikut.
+	for _, m := range []struct{ id, session, body string }{
+		{"false_99887766@lid_LID1", "nomor1", "manual semua"},
+		{"false_99887766@lid_b9", "nomor1", "sudah ada di WAHA"},
+		{"false_99887766@lid_LID2", "nomor2", "nomor lain"},
+	} {
+		if _, err := e.app.Store.RecordMessage(ctx, m.id, "6282222222222", store.Message{
+			Server: "vps1", Session: m.session, ChatID: "99887766@lid", Body: m.body, TS: now - 30}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.waha.mu.Lock()
+	e.waha.history["6282222222222@c.us"] = []map[string]any{
+		{"id": "false_6282222222222@c.us_b9", "timestamp": now - 30, "fromMe": false, "body": "sudah ada di WAHA"},
+		{"id": "true_6282222222222@c.us_a1", "timestamp": now - 90, "fromMe": true, "body": "halo kak"},
+	}
+	e.waha.mu.Unlock()
+	if code := call("GET", "/api/inbox/messages?server=vps1&session=nomor1&chat=6282222222222%40c.us", nil, &room); code != 200 {
+		t.Fatalf("messages leads: %d", code)
+	}
+	var bodies []string
+	for _, m := range room.Messages {
+		bodies = append(bodies, m.Body)
+	}
+	if got := strings.Join(bodies, "|"); got != "halo kak|sudah ada di WAHA|manual semua" {
+		t.Fatalf("gabungan pesan @lid: %q", got)
+	}
+	if got, want := e.app.ChatLink(room.Lead.ID), fmt.Sprintf("https://leads.example.com/dashboard/#chat/%d", room.Lead.ID); got != want {
+		t.Fatalf("link chat: %q", got)
+	}
 	if code := call("GET", "/api/inbox/messages?server=vps1&session=nomor1&chat=123%40g.us", nil, nil); code != 400 {
 		t.Fatalf("grup harus ditolak, dapat %d", code)
 	}

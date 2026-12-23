@@ -297,5 +297,36 @@ func (a *App) InboxMessages(ctx context.Context, server, session, chat string, l
 			lead = l
 		}
 	}
+	if lead != nil {
+		if out, err = a.mergeRecorded(ctx, out, lead.ID, acc, limit); err != nil {
+			return nil, nil, err
+		}
+	}
 	return out, lead, nil
+}
+
+// mergeRecorded menambahkan pesan leads yang tercatat dari webhook di nomor
+// ini tapi tidak ada di riwayat chat WAHA. Balasan bisa masuk lewat ID "@lid",
+// terpisah dari chat nomornya.
+func (a *App) mergeRecorded(ctx context.Context, msgs []InboxMessage, leadID int64, acc Account, limit int) ([]InboxMessage, error) {
+	recorded, err := a.Store.LeadMessages(ctx, leadID, limit)
+	if err != nil {
+		return nil, err
+	}
+	have := map[string]bool{}
+	for _, m := range msgs {
+		have[waha.MessageKey(m.ID)] = true
+	}
+	for _, m := range recorded {
+		if m.Server != acc.Server || m.Session != acc.Session || have[m.Key] {
+			continue
+		}
+		msgs = append(msgs, InboxMessage{ID: m.Key, FromMe: m.FromMe, Body: m.Body, TS: m.TS,
+			HasMedia: m.File != nil || m.Body == "", File: m.File})
+	}
+	sort.SliceStable(msgs, func(i, j int) bool { return msgs[i].TS < msgs[j].TS })
+	if len(msgs) > limit {
+		msgs = msgs[len(msgs)-limit:]
+	}
+	return msgs, nil
 }

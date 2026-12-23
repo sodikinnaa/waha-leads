@@ -16,7 +16,10 @@ import (
 func TestRecap(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	now := time.Date(2026, 12, 22, 17, 0, 0, 0, app.WIB)
+	// Perubahan status dicatat dengan jam asli, jadi "hari ini" di tes harus hari ini.
+	y, mo, dd := time.Now().In(app.WIB).Date()
+	now := time.Date(y, mo, dd, 17, 0, 0, 0, app.WIB)
+	today := now.Format("2006-01-02")
 	e.app.SetClock(func() time.Time { return now })
 	st := e.app.Store
 
@@ -63,12 +66,14 @@ func TestRecap(t *testing.T) {
 	}
 	text := e.waha.sent[0]["text"].(string)
 	for _, want := range []string{
-		"*Rekap Leads — Selasa, 22 Des 2026 17:00 WIB*",
+		"*Rekap Leads — ",
+		"17:00 WIB*",
 		"• nomor1 (6281111111111): terkirim 0, gagal 0, balasan 4, STOP 1",
 		"Tidak minat 1",
 		"Auto kirim mati",
 		"*Perlu di-follow up (2)*",
-		"1. (tanpa nama) — 6282000000001\n   via nomor1 · 19 Des 17:00 · Leads: \"berapa harganya? terima kasih\"",
+		"1. (tanpa nama) — 6282000000001\n   via nomor1 · ",
+		"17:00 · Leads: \"berapa harganya? terima kasih\"",
 		"2. (tanpa nama) — 6282000000002",
 	} {
 		if !strings.Contains(text, want) {
@@ -89,7 +94,7 @@ func TestRecap(t *testing.T) {
 		e.app.RecapTick(ctx)
 		now = now.Add(time.Minute)
 	}
-	hist, err := st.RecapHistory(ctx, "", "2026-12-22", 100, false)
+	hist, err := st.RecapHistory(ctx, "", today, 100, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,13 +111,13 @@ func TestRecap(t *testing.T) {
 		t.Fatalf("log: %d berhasil %d gagal: %+v", ok, fail, hist)
 	}
 	// Di luar jam aktif diam.
-	now = time.Date(2026, 12, 22, 20, 0, 0, 0, app.WIB)
+	now = time.Date(y, mo, dd, 20, 0, 0, 0, app.WIB)
 	e.waha.refused = nil
 	if e.app.RecapTick(ctx) || len(e.waha.sent) != 2 {
 		t.Fatal("di luar jam aktif tidak boleh mengirim")
 	}
 	// Rekap tidak dihitung sebagai kiriman ke leads.
-	if day, _ := st.StatsDay(ctx, "2026-12-22", store.StatsFilter{}); day.SentManual != 0 || day.SentAuto != 0 {
+	if day, _ := st.StatsDay(ctx, today, store.StatsFilter{}); day.SentManual != 0 || day.SentAuto != 0 {
 		t.Fatalf("statistik ikut terhitung: %+v", day)
 	}
 
