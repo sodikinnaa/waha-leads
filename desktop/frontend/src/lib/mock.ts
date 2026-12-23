@@ -1,5 +1,6 @@
 // Data contoh untuk mengerjakan tampilan di browser. Semua nama dan nomor fiktif.
-import { SavedFile, STATUSES, queueable, renderTemplate } from "./api";
+import {
+  type QuickReply, SavedFile, STATUSES, queueable, renderTemplate } from "./api";
 import type { Account, Api, InboxChat, InboxMessage, AutoEvent, AutoSendConfig, AutoSendNumber, AutoSendStatus, Lead, LeadPatch, Message, NumberCheck, NumberPlan, RecapConfig, ServerInfo, Status, Template } from "./api";
 
 const now = Math.floor(Date.now() / 1000);
@@ -86,6 +87,11 @@ let servers: ServerInfo[] = [
 let templates: Template[] = [
   { id: 1, name: "Sapaan pertama", body: "Halo Kak {nama}, perkenalkan saya dari Siap Digital. Kami bantu {kategori} punya sistem absensi & pembayaran online. Boleh saya kirim info singkatnya?" },
   { id: 2, name: "Tawaran demo", body: "Selamat siang Kak {nama}, boleh minta waktu 10 menit untuk demo sistemnya?" },
+];
+let quickReplies: QuickReply[] = [
+  { id: 1, shortcut: "salam", body: "Halo Kak {nama}, terima kasih sudah membalas. Ada yang bisa saya bantu?" },
+  { id: 2, shortcut: "demo", body: "Boleh Kak, kapan ada waktu 10 menit untuk demo sistemnya?" },
+  { id: 3, shortcut: "konfirmasi", body: "Saya konfirmasi datanya ya Kak: {nama}, {alamat}, nomor {nomor}." },
 ];
 let autosend: AutoSendConfig = { enabled: false, numbers: [{ Server: "vps1", Session: "nomor1" }, { Server: "vps1", Session: "nomor2", interval_minutes: 120, interval_max_minutes: 180, start_hour: 10, end_hour: 22 }], interval_minutes: 60, interval_max_minutes: 90, start_hour: 8, end_hour: 20 };
 let recap: RecapConfig = { enabled: false, server: "vps1", session: "nomor1", backups: [{ Server: "vps1", Session: "nomor2" }], chat_ids: ["120363000000000000@g.us"], start_hour: 5, end_hour: 21 };
@@ -505,6 +511,21 @@ export const mockApi: Api = {
   },
   DeleteTemplate: async (id) => {
     templates = templates.filter((x) => x.id !== id);
+    await wait(null);
+  },
+  QuickReplies: () => wait([...quickReplies].sort((a, b) => a.shortcut.localeCompare(b.shortcut))),
+  SaveQuickReply: async (q) => {
+    const shortcut = q.shortcut.trim();
+    const body = q.body.trim();
+    if (!/^[a-z0-9-]{1,32}$/.test(shortcut)) throw "shortcut hanya boleh huruf kecil, angka, dan tanda - (tanpa spasi, maks 32 karakter)";
+    if (!body) throw "isi balasan cepat wajib diisi";
+    if (quickReplies.some((x) => x.shortcut === shortcut && x.id !== q.id)) throw "shortcut sudah dipakai";
+    const saved = { id: q.id || Math.max(0, ...quickReplies.map((x) => x.id)) + 1, shortcut, body };
+    quickReplies = q.id ? quickReplies.map((x) => (x.id === q.id ? saved : x)) : [...quickReplies, saved];
+    return wait(saved, 300);
+  },
+  DeleteQuickReply: async (id) => {
+    quickReplies = quickReplies.filter((x) => x.id !== id);
     await wait(null);
   },
   ApplyDrafts: async (input) => {

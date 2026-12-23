@@ -67,6 +67,13 @@ export interface Template {
   body: string;
 }
 
+/** Balasan cepat: dipanggil dengan "/shortcut" di kolom chat. */
+export interface QuickReply {
+  id: number;
+  shortcut: string;
+  body: string;
+}
+
 /** Pilihan filter pesan auto kirim di tabel leads. */
 export const DRAFT_FILTERS = [
   { value: "", label: "Semua pesan" },
@@ -522,6 +529,9 @@ export interface Api {
   Templates(): Promise<Template[]>;
   SaveTemplate(t: Template): Promise<Template>;
   DeleteTemplate(id: number): Promise<void>;
+  QuickReplies(): Promise<QuickReply[]>;
+  SaveQuickReply(q: QuickReply): Promise<QuickReply>;
+  DeleteQuickReply(id: number): Promise<void>;
   ApplyDrafts(input: DraftInput): Promise<{ updated: number }>;
   /** Calon leads yang cocok dengan filter, untuk ditinjau sebelum diisi pesan. */
   Candidates(filter: CandidateFilter): Promise<Lead[]>;
