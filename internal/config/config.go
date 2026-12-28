@@ -50,6 +50,8 @@ type Config struct {
 	AdminPasswordHash string
 	WebhookSecret     string
 	EncryptionKey     string
+	// BrandName: nama usaha pemilik, opsional. Dipakai di petunjuk MCP.
+	BrandName string
 }
 
 // Duration membaca "1h", "30m" dari YAML.
@@ -94,6 +96,7 @@ func Load(path string) (*Config, error) {
 	cfg.AdminPasswordHash = os.Getenv("ADMIN_PASSWORD_HASH")
 	cfg.WebhookSecret = os.Getenv("WEBHOOK_SECRET")
 	cfg.EncryptionKey = os.Getenv("ENCRYPTION_KEY")
+	cfg.BrandName = strings.TrimSpace(os.Getenv("BRAND_NAME"))
 
 	seen := map[string]bool{}
 	for i := range cfg.Servers {

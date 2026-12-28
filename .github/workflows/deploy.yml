@@ -112,11 +112,20 @@ jobs:
           exit 1
           EOF
 
+      # Alamat publik diambil dari variable PUBLIC_URL (Settings > Environments >
+      # production > Variables), misalnya https://leads.example.com.
       - name: Cek dari luar (HTTPS lewat Caddy)
+        env:
+          PUBLIC_URL: ${{ vars.PUBLIC_URL }}
         run: |
-          code=$(curl -s -o /dev/null -m 20 -w '%{http_code}' https://leads.example.com/mcp)
+          if [ -z "$PUBLIC_URL" ]; then
+            echo "::warning::variable PUBLIC_URL belum diisi, cek dari luar dilewati"
+            exit 0
+          fi
+          PUBLIC_URL="${PUBLIC_URL%/}"
+          code=$(curl -s -o /dev/null -m 20 -w '%{http_code}' "$PUBLIC_URL/mcp")
           echo "HTTPS /mcp -> $code"
           [ "$code" = "401" ]
-          dash=$(curl -s -o /dev/null -m 20 -w '%{http_code}' https://leads.example.com/dashboard/)
+          dash=$(curl -s -o /dev/null -m 20 -w '%{http_code}' "$PUBLIC_URL/dashboard/")
           echo "HTTPS /dashboard/ -> $dash"
           [ "$dash" = "200" ]

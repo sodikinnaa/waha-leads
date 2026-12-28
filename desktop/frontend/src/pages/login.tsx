@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { api, errorText, isMock, isWeb } from "@/lib/api";
+import { brandName } from "@/lib/brand";
 
 export function LoginPage({ onLogin, notice }: { onLogin: () => void; notice?: string }) {
   const [baseUrl, setBaseUrl] = useState("");
@@ -37,7 +38,7 @@ export function LoginPage({ onLogin, notice }: { onLogin: () => void; notice?: s
         }}
       >
         <div className="mb-6">
-          <div className="text-sm font-semibold tracking-[0.08em] text-accent uppercase">Contoh Usaha</div>
+          <div className="text-sm font-semibold tracking-[0.08em] text-accent uppercase">{brandName}</div>
           <h1 className="mt-1 text-xl font-semibold">Masuk ke admin leads</h1>
         </div>
         {notice && <p className="mb-4 rounded-md bg-warn-soft px-3 py-2 text-warn">{notice}</p>}

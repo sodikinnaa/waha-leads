@@ -56,4 +56,4 @@ python tests/ui_check.py
 
 ## Warna brand
 
-Warna masih sementara (hijau tua `#0f5c4c` di atas kertas krem). Ganti di `frontend/src/index.css` bagian `@theme` dengan warna dan font brand Contoh Usaha.
+Warna masih sementara (hijau tua `#0f5c4c` di atas kertas krem). Ganti di `frontend/src/index.css` bagian `@theme` dengan warna dan font brand kamu. Nama yang tampil di aplikasi diatur lewat `VITE_BRAND_NAME` saat build (default `WAHA Leads`).

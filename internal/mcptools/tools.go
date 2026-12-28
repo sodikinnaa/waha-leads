@@ -64,7 +64,11 @@ var (
 // NewServer membuat server MCP. admin=true menambahkan tools kelola sesi.
 func NewServer(a *app.App, admin bool) *server.MCPServer {
 	name := "waha-leads"
-	instr := "Akses WhatsApp (lewat WAHA) dan database leads milik Contoh Usaha. " +
+	owner := "pemilik"
+	if a.Cfg != nil && a.Cfg.BrandName != "" {
+		owner = a.Cfg.BrandName
+	}
+	instr := "Akses WhatsApp (lewat WAHA) dan database leads milik " + owner + ". " +
 		"Membaca boleh langsung. Untuk kirim pesan: panggil send_message tanpa confirm_code, tunjukkan pratinjaunya ke pemilik, " +
 		"dan panggil lagi dengan confirm_code hanya setelah pemilik setuju. " +
 		"Untuk kirim gambar atau PDF: pilih file dari list_files, lalu send_message dengan file_id. " +

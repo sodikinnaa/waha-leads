@@ -1,6 +1,6 @@
 # waha-leads
 
-Backend Go untuk mengelola leads WhatsApp Contoh Usaha lewat [WAHA](https://waha.devlike.pro), dengan MCP supaya Claude bisa membaca chat, mencari yang belum dibalas, dan membantu follow up.
+Backend Go untuk mengelola leads WhatsApp lewat [WAHA](https://waha.devlike.pro), dengan MCP supaya Claude bisa membaca chat, mencari yang belum dibalas, dan membantu follow up.
 
 ```
 WhatsApp ──► WAHA (beberapa server, beberapa nomor) ──webhook──► waha-leads (Go + SQLite)
@@ -111,6 +111,8 @@ docker compose up -d --build
 ```
 
 Tanpa `PUBLIC_URL`, sesi baru tidak dipasangi webhook, jadi chat masuk tidak tercatat.
+
+Nama usaha tidak ditulis di kode. Isi `BRAND_NAME` di `.env` supaya muncul di petunjuk MCP, dan `VITE_BRAND_NAME` saat build frontend supaya muncul di dashboard/aplikasi desktop (default `WAHA Leads`). Untuk cek otomatis setelah deploy, isi variable `PUBLIC_URL` di environment `production` GitHub.
 
 ## API admin (untuk aplikasi desktop)
 

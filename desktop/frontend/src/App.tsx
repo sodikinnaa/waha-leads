@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, isMock, isWeb } from "@/lib/api";
+import { brandName } from "@/lib/brand";
 import { hasWebSession } from "@/lib/web";
 import { leadFromHash } from "@/lib/chatlink";
 import { SessionContext } from "@/lib/session";
@@ -90,7 +91,7 @@ export default function App() {
       <div className="flex h-full">
         <aside className="flex w-[196px] shrink-0 flex-col border-r border-line px-2 py-4">
           <div className="px-2 pb-5">
-            <div className="text-sm font-semibold tracking-[0.08em] text-accent uppercase">Contoh Usaha</div>
+            <div className="text-sm font-semibold tracking-[0.08em] text-accent uppercase">{brandName}</div>
             <div className="text-ink-3">Admin leads</div>
           </div>
           <nav className="space-y-0.5">
