@@ -252,7 +252,7 @@ func (a *App) InboxMessages(ctx context.Context, server, session, chat string, l
 	if err != nil {
 		return nil, nil, err
 	}
-	chatID, err := phone.ChatID(strings.TrimSpace(chat))
+	chatID, err := a.ContactChatID(ctx, strings.TrimSpace(chat))
 	if err != nil {
 		return nil, nil, err
 	}

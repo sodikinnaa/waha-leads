@@ -331,7 +331,7 @@ func (a *App) prepare(ctx context.Context, server, session, to, text string, fil
 	// supaya percakapan tetap dari nomor yang sama.
 	auto := false
 	if session == "" {
-		if n, err := phone.Normalize(to); err == nil {
+		if n, err := a.ContactPhone(ctx, to); err == nil {
 			if l, err := a.Store.GetLeadByPhone(ctx, n); err == nil && l.WASession != "" {
 				server, session, auto = l.WAServer, l.WASession, true
 			}
@@ -344,7 +344,7 @@ func (a *App) prepare(ctx context.Context, server, session, to, text string, fil
 	if err != nil {
 		return nil, err
 	}
-	chatID, err := phone.ChatID(to)
+	chatID, err := a.ContactChatID(ctx, to)
 	if err != nil {
 		return nil, err
 	}
@@ -490,10 +490,7 @@ func (a *App) SyncLeadChat(ctx context.Context, l *store.Lead) error {
 	if err != nil {
 		return err
 	}
-	chatID, err := phone.ChatID(l.Phone)
-	if err != nil {
-		return err
-	}
+	chatID := phone.ToChatID(l.Phone)
 	msgs, err := c.Messages(ctx, l.WASession, chatID, 50)
 	if err != nil {
 		return err

@@ -206,7 +206,7 @@ func (s *Store) SetAutoError(ctx context.Context, id int64, msg string) error {
 // MarkAutoSent: leads terkirim lewat auto kirim. Status jadi sudah_dichat,
 // dipegang nomor pengirim, draft dikosongkan, dan dicatat di catatan.
 func (s *Store) MarkAutoSent(ctx context.Context, id int64, server, session string, at time.Time) error {
-	line := at.Format("2006-01-02") + ": Auto kirim dari " + session + "."
+	line := Day(at) + ": Auto kirim dari " + session + "."
 	_, err := s.db.ExecContext(ctx, `UPDATE leads SET
 		status = CASE WHEN status = 'belum_dichat' THEN 'sudah_dichat' ELSE status END,
 		wa_server = ?, wa_session = ?, draft = '',
@@ -242,9 +242,13 @@ func (s *Store) SetSetting(ctx context.Context, key string, v any) error {
 
 // ---- Cek nomor WhatsApp ----
 
-// SetWACheck menyimpan hasil cek nomor ("ok" / "invalid") ke leads bernomor itu.
+// SetWACheck menyimpan hasil cek nomor ("ok" / "invalid") ke leads bernomor
+// itu. Hasil "ok" juga menghapus tanda auto kirim "tidak terdaftar" yang lama
+// supaya leads kembali mengantre; tanda dengan alasan lain dibiarkan.
 func (s *Store) SetWACheck(ctx context.Context, phone, state string, at time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE leads SET wa_check=?, wa_checked_at=? WHERE phone=?`, state, at.Unix(), phone)
+	_, err := s.db.ExecContext(ctx, `UPDATE leads SET wa_check=?, wa_checked_at=?,
+		auto_error = CASE WHEN ? = 'ok' AND auto_error LIKE '%tidak terdaftar di WhatsApp%' THEN '' ELSE auto_error END
+		WHERE phone=?`, state, at.Unix(), state, phone)
 	return err
 }
 

@@ -10,7 +10,6 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 
 	"github.com/sodikinnaa/waha-leads/internal/app"
-	"github.com/sodikinnaa/waha-leads/internal/phone"
 )
 
 func dayArg(req mcp.CallToolRequest) (string, error) {
@@ -47,7 +46,7 @@ func registerRecap(s *server.MCPServer, a *app.App) {
 		srv, session := strings.TrimSpace(req.GetString("server", "")), strings.TrimSpace(req.GetString("session", ""))
 		num := ""
 		if p := strings.TrimSpace(req.GetString("phone", "")); p != "" {
-			if num, err = phone.Normalize(p); err != nil {
+			if num, err = a.ContactPhone(ctx, p); err != nil {
 				return errResult(err)
 			}
 		}

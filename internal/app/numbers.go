@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/sodikinnaa/waha-leads/internal/phone"
@@ -33,6 +34,28 @@ type CheckReport struct {
 	Failed  int           `json:"failed"`
 	// Remaining: leads yang belum pernah dicek (setelah cek ini).
 	Remaining int `json:"remaining_unchecked"`
+}
+
+// ContactPhone menormalkan nomor yang diketik atau dikirim dashboard. Nomor
+// leads yang tersimpan dipakai apa adanya: nomor luar negeri tersimpan tanpa
+// "+" ("8190..."), dan menormalkannya lagi mengubahnya jadi nomor Indonesia.
+func (a *App) ContactPhone(ctx context.Context, raw string) (string, error) {
+	if l, err := a.Store.GetLeadByPhone(ctx, strings.TrimSpace(raw)); err == nil {
+		return l.Phone, nil
+	}
+	return phone.Normalize(raw)
+}
+
+// ContactChatID: chatId tujuan; input yang sudah berupa chatId dipakai apa adanya.
+func (a *App) ContactChatID(ctx context.Context, raw string) (string, error) {
+	if strings.Contains(raw, "@") {
+		return raw, nil
+	}
+	n, err := a.ContactPhone(ctx, raw)
+	if err != nil {
+		return "", err
+	}
+	return phone.ToChatID(n), nil
 }
 
 // checkerSession memilih sesi untuk mengecek: yang diminta, atau sesi
@@ -70,7 +93,7 @@ func (a *App) CheckNumbers(ctx context.Context, server, session string, inputs [
 	rep := &CheckReport{Server: srv, Session: sess, Results: []NumberCheck{}}
 	for i, in := range inputs {
 		r := NumberCheck{Input: in}
-		n, err := phone.Normalize(in)
+		n, err := a.ContactPhone(ctx, in)
 		if err != nil {
 			r.Status, r.Error = "format", err.Error()
 			rep.Invalid++

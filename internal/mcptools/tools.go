@@ -148,7 +148,7 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 		if err != nil {
 			return errResult(err)
 		}
-		chatID, err := phone.ChatID(req.GetString("chat", ""))
+		chatID, err := a.ContactChatID(ctx, req.GetString("chat", ""))
 		if err != nil {
 			return errResult(err)
 		}
@@ -207,7 +207,7 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 		if err != nil {
 			return errResult(err)
 		}
-		n, err := phone.Normalize(req.GetString("number", ""))
+		n, err := a.ContactPhone(ctx, req.GetString("number", ""))
 		if err != nil {
 			return errResult(err)
 		}
@@ -361,7 +361,7 @@ func registerDaily(s *server.MCPServer, a *app.App) {
 		case req.GetInt("id", 0) > 0:
 			l, err = a.Store.GetLead(ctx, int64(req.GetInt("id", 0)))
 		case req.GetString("phone", "") != "":
-			n, perr := phone.Normalize(req.GetString("phone", ""))
+			n, perr := a.ContactPhone(ctx, req.GetString("phone", ""))
 			if perr != nil {
 				return errResult(perr)
 			}

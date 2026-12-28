@@ -174,7 +174,63 @@ func Open(path string) (*Store, error) {
 	if err := migrateLeadAccount(db); err != nil {
 		return nil, fmt.Errorf("migrasi kolom nomor WA: %w", err)
 	}
+	if err := migrateMessageKey(db); err != nil {
+		return nil, fmt.Errorf("migrasi kunci pesan: %w", err)
+	}
 	return &Store{db: db}, nil
+}
+
+// migrateMessageKey menambah kolom msg_key (bagian unik ID pesan WAHA) dan
+// mengisinya untuk pesan lama, supaya pesan yang sama dikenali walau ID-nya
+// ditulis dengan chatId berbeda (@lid atau @c.us).
+func migrateMessageKey(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var have int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name = 'msg_key'`).Scan(&have); err != nil {
+		return err
+	}
+	if have == 0 {
+		if _, err := tx.Exec(`ALTER TABLE messages ADD COLUMN msg_key TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+		rows, err := tx.Query(`SELECT id, server, session FROM messages`)
+		if err != nil {
+			return err
+		}
+		keys := map[string]string{}
+		for rows.Next() {
+			var id, server, session string
+			if err := rows.Scan(&id, &server, &session); err != nil {
+				rows.Close()
+				return err
+			}
+			keys[id] = messageKey(id, server, session)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for id, key := range keys {
+			if _, err := tx.Exec(`UPDATE messages SET msg_key = ? WHERE id = ?`, key, id); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := tx.Exec(`
+CREATE INDEX IF NOT EXISTS messages_key ON messages(server, session, msg_key);
+CREATE INDEX IF NOT EXISTS messages_orphan ON messages(chat_id) WHERE lead_id IS NULL;`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// messageKey: bagian unik dari messages.id ("server|session|idWAHA").
+func messageKey(id, server, session string) string {
+	return waha.MessageKey(strings.TrimPrefix(id, server+"|"+session+"|"))
 }
 
 // migrateLeadAccount menambah kolom wa_server/wa_session (nomor WhatsApp yang
@@ -290,6 +346,11 @@ func (s *Store) ImportLeads(ctx context.Context, leads []Lead) (ImportResult, er
 		}
 		if n, _ := r.RowsAffected(); n > 0 {
 			res.Inserted++
+			if id, err := r.LastInsertId(); err != nil {
+				return res, err
+			} else if err := adoptMessages(ctx, tx, id, l.Phone); err != nil {
+				return res, err
+			}
 			continue
 		}
 		res.Duplicates++
@@ -310,6 +371,27 @@ func (s *Store) ImportLeads(ctx context.Context, leads []Lead) (ImportResult, er
 		}
 	}
 	return res, tx.Commit()
+}
+
+// adoptMessages menyambungkan pesan yang tercatat sebelum nomornya jadi leads.
+// Leads itu berarti sudah pernah dichat, jadi tidak masuk antrian auto kirim.
+func adoptMessages(ctx context.Context, tx *sql.Tx, leadID int64, phone string) error {
+	r, err := tx.ExecContext(ctx, `UPDATE messages SET lead_id = ? WHERE lead_id IS NULL AND chat_id IN (?, ?)`,
+		leadID, phone+"@c.us", phone+"@s.whatsapp.net")
+	if err != nil {
+		return err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		return nil
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE leads SET draft = '',
+		status = CASE WHEN EXISTS (SELECT 1 FROM messages WHERE lead_id = leads.id AND from_me = 0) THEN 'membalas' ELSE 'sudah_dichat' END,
+		last_inbound_at  = COALESCE((SELECT MAX(ts) FROM messages WHERE lead_id = leads.id AND from_me = 0), 0),
+		last_outbound_at = COALESCE((SELECT MAX(ts) FROM messages WHERE lead_id = leads.id AND from_me = 1), 0),
+		wa_server  = (SELECT server  FROM messages WHERE lead_id = leads.id ORDER BY ts DESC, rowid DESC LIMIT 1),
+		wa_session = (SELECT session FROM messages WHERE lead_id = leads.id ORDER BY ts DESC, rowid DESC LIMIT 1)
+		WHERE id = ?`, leadID)
+	return err
 }
 
 func (s *Store) GetLead(ctx context.Context, id int64) (*Lead, error) {
@@ -351,7 +433,7 @@ func (s *Store) UpdateLead(ctx context.Context, id int64, u LeadUpdate) (*Lead, 
 		l.Notes = *u.Notes
 	}
 	if u.AppendNote != nil && *u.AppendNote != "" {
-		line := time.Now().Format("2006-01-02") + ": " + *u.AppendNote
+		line := Day(time.Now()) + ": " + *u.AppendNote
 		if l.Notes == "" {
 			l.Notes = line
 		} else {
@@ -582,12 +664,27 @@ type Message struct {
 // RecordMessage menyimpan pesan dari webhook dan memperbarui leads yang
 // nomornya cocok. Nomor baru yang mengirim pesan dibuat sebagai leads baru.
 // Mengembalikan leads terkait (nil kalau nomor tidak terbaca, misalnya grup).
+// Pesan yang sudah tercatat di leads-nya tidak mengubah apa pun, supaya
+// membaca ulang riwayat tidak menimpa status yang diatur orang.
 func (s *Store) RecordMessage(ctx context.Context, wahaID, phone string, m Message) (*Lead, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
+
+	key := waha.MessageKey(wahaID)
+	var known bool
+	var oldID string
+	var oldLead sql.NullInt64
+	err = tx.QueryRowContext(ctx, `SELECT id, lead_id FROM messages
+		WHERE server = ? AND session = ? AND msg_key = ? AND from_me = ?
+		ORDER BY lead_id IS NULL LIMIT 1`, m.Server, m.Session, key, m.FromMe).Scan(&oldID, &oldLead)
+	if err == nil {
+		known = true
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
 
 	var leadID sql.NullInt64
 	if phone != "" {
@@ -611,6 +708,10 @@ func (s *Store) RecordMessage(ctx context.Context, wahaID, phone string, m Messa
 		default:
 			leadID = sql.NullInt64{Int64: id, Valid: true}
 		}
+		if known && leadID.Valid && oldLead == leadID {
+			tx.Rollback() // hanya ada satu koneksi database
+			return s.GetLead(ctx, leadID.Int64)
+		}
 		if leadID.Valid {
 			if m.FromMe {
 				_, err = tx.ExecContext(ctx, `UPDATE leads SET `+setAccount+`, last_outbound_at = MAX(last_outbound_at, ?),
@@ -627,9 +728,17 @@ func (s *Store) RecordMessage(ctx context.Context, wahaID, phone string, m Messa
 		}
 	}
 
-	_, err = tx.ExecContext(ctx, `INSERT INTO messages (id, lead_id, server, session, chat_id, from_me, body, ts)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
-		m.Server+"|"+m.Session+"|"+wahaID, leadID, m.Server, m.Session, m.ChatID, m.FromMe, m.Body, m.TS)
+	switch {
+	case known && !oldLead.Valid:
+		// Tercatat sebelum nomornya dikenal: sambungkan, jangan disimpan dua kali.
+		_, err = tx.ExecContext(ctx, `UPDATE messages SET lead_id = ? WHERE id = ?`, leadID, oldID)
+	case known && !leadID.Valid:
+		// Nomornya kali ini tidak terbaca, tapi pesannya sudah ada di leads-nya.
+	default:
+		_, err = tx.ExecContext(ctx, `INSERT INTO messages (id, lead_id, server, session, chat_id, from_me, body, ts, msg_key)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
+			m.Server+"|"+m.Session+"|"+wahaID, leadID, m.Server, m.Session, m.ChatID, m.FromMe, m.Body, m.TS, key)
+	}
 	if err != nil {
 		return nil, err
 	}
