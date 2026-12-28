@@ -400,6 +400,12 @@ func (a *App) prepare(ctx context.Context, server, session, to, text string, fil
 	}, nil
 }
 
+// maybeSentError: pengiriman teks gagal, tapi pesannya mungkin sudah sampai.
+type maybeSentError struct{ err error }
+
+func (e *maybeSentError) Error() string { return e.err.Error() }
+func (e *maybeSentError) Unwrap() error { return e.err }
+
 // ConfirmSend mengirim pesan yang sudah disiapkan PrepareSend. Kode hanya berlaku sekali.
 func (a *App) ConfirmSend(ctx context.Context, code string) (*waha.Message, *pendingSend, error) {
 	a.mu.Lock()
@@ -437,6 +443,9 @@ func (a *App) ConfirmSend(ctx context.Context, code string) (*waha.Message, *pen
 		}
 		keepErr = a.keepFile(ctx, p, msg)
 	} else if msg, err = c.SendText(ctx, p.Session, p.ChatID, p.Text); err != nil {
+		if waha.MaybeSent(err) {
+			err = &maybeSentError{err}
+		}
 		return nil, nil, err
 	}
 	a.recordSent(ctx, p, msg)
@@ -446,7 +455,9 @@ func (a *App) ConfirmSend(ctx context.Context, code string) (*waha.Message, *pen
 			LeadID: a.leadIDByChat(ctx, p.ChatID), Server: p.Server, Session: p.Session,
 			Detail: "terkirim"})
 	}
-	if err := a.Store.RecordSend(ctx, p.Server, p.Session, p.ChatID, p.Cold, a.now()); err != nil {
+	// Kiriman auto selalu memakai jatah jeda, juga kalau kontaknya ternyata
+	// pernah membalas di WhatsApp; kalau tidak, rotator mengirim tiap menit.
+	if err := a.Store.RecordSend(ctx, p.Server, p.Session, p.ChatID, p.Cold || p.Auto, a.now()); err != nil {
 		return msg, &p, fmt.Errorf("terkirim, tapi gagal dicatat: %w", err)
 	}
 	if keepErr != nil {

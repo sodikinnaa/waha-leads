@@ -690,7 +690,8 @@ func (s *Store) RecordSend(ctx context.Context, server, session, chatID string, 
 	return err
 }
 
-// LastColdSend: waktu kirim terakhir ke kontak dingin dari satu nomor.
+// LastColdSend: waktu terakhir satu nomor memakai jatah jeda, yaitu kirim ke
+// kontak dingin atau kiriman auto kirim.
 func (s *Store) LastColdSend(ctx context.Context, server, session string) (time.Time, error) {
 	var ts sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `SELECT MAX(ts) FROM sends WHERE server=? AND session=? AND cold=1`,

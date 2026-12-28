@@ -40,6 +40,9 @@ type fakeWAHA struct {
 	// Sesi yang dilaporkan mati, dan sesi yang pengirimannya ditolak WAHA.
 	down    map[string]bool
 	refused map[string]bool
+	// dropReply: sendText diterima (tercatat di sent), tapi koneksi diputus
+	// sebelum dijawab.
+	dropReply bool
 }
 
 func (f *fakeWAHA) handler(t *testing.T) http.Handler {
@@ -120,7 +123,11 @@ func (f *fakeWAHA) handler(t *testing.T) http.Handler {
 			return
 		}
 		f.sent = append(f.sent, body)
+		drop := f.dropReply
 		f.mu.Unlock()
+		if drop {
+			panic(http.ErrAbortHandler)
+		}
 		json.NewEncoder(w).Encode(map[string]any{"id": "sent-1", "fromMe": true})
 	})
 	media := func(kind string) http.HandlerFunc {

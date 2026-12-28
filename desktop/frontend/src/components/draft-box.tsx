@@ -85,7 +85,7 @@ export function DraftBox({ lead, onSaved }: { lead: Lead; onSaved: (l: Lead) => 
             Keluarkan
           </Button>
         )}
-        <Button size="sm" disabled={busy || !text.trim() || text.trim() === (lead.draft ?? "")} onClick={() => save(text.trim())}>
+        <Button size="sm" disabled={busy || !text.trim() || (text.trim() === (lead.draft ?? "") && !lead.auto_error)} onClick={() => save(text.trim())}>
           Simpan pesan
         </Button>
       </div>

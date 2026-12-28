@@ -473,6 +473,11 @@ func (a *App) autoSendOne(ctx context.Context, n store.Account) bool {
 		msg, _, err := a.ConfirmSend(ctx, prev.ConfirmCode)
 		if err != nil && msg == nil {
 			ev.Message = "gagal kirim: " + err.Error()
+			var maybe *maybeSentError
+			if errors.As(err, &maybe) {
+				ev.Message = "hasil kirim tidak pasti: " + err.Error()
+				a.holdUncertain(ctx, l.ID, prev)
+			}
 			a.logAuto(ctx, ev)
 			return false
 		}
@@ -486,6 +491,24 @@ func (a *App) autoSendOne(ctx context.Context, n store.Account) bool {
 		return true
 	}
 	return false
+}
+
+// uncertainNote tampil di panel leads sebagai alasan auto kirim melewatinya.
+const uncertainNote = "Hasil kirim tidak pasti, pesan mungkin sudah sampai. Cek dulu chatnya; kalau belum terkirim, simpan ulang pesannya untuk mengantre lagi."
+
+// holdUncertain menahan leads yang pesannya mungkin sudah terkirim supaya tidak
+// dikirimi dobel, dan memakai jatah jeda nomornya. Leads dipasangkan ke nomor
+// itu supaya chatnya bisa dicek dari panel leads.
+func (a *App) holdUncertain(ctx context.Context, leadID int64, prev *SendPreview) {
+	// Tetap dicatat walau kiriman terputus karena server dimatikan.
+	ctx = context.WithoutCancel(ctx)
+	_, err := a.Store.AssignAccount(ctx, []int64{leadID}, store.Account{Server: prev.Server, Session: prev.Session})
+	err = errors.Join(err,
+		a.Store.SetAutoError(ctx, leadID, uncertainNote),
+		a.Store.RecordSend(ctx, prev.Server, prev.Session, prev.To, true, a.now()))
+	if err != nil {
+		slog.Error("gagal menahan leads yang hasil kirimnya tidak pasti", "leads", leadID, "error", err)
+	}
 }
 
 // ImportLeads: impor dari CSV. Kolom template diganti isi template tersimpan

@@ -8,8 +8,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"time"
@@ -33,6 +35,23 @@ type APIError struct {
 
 func (e *APIError) Error() string {
 	return fmt.Sprintf("WAHA membalas %d: %s", e.Status, e.Body)
+}
+
+// MaybeSent: err dari pengiriman tidak memastikan pesannya gagal; WAHA mungkin
+// sudah mengirimnya (waktu habis, koneksi putus, atau responsnya tidak
+// terbaca). Pesan seperti ini tidak boleh dikirim ulang otomatis.
+func MaybeSent(err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		// 502/504 datang dari proxy di depan WAHA, bukan jawaban WAHA sendiri.
+		return apiErr.Status == http.StatusBadGateway || apiErr.Status == http.StatusGatewayTimeout
+	}
+	// Gagal menyambung: permintaan belum pernah sampai ke WAHA.
+	var opErr *net.OpError
+	return !(errors.As(err, &opErr) && opErr.Op == "dial")
 }
 
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, body, out any) error {
