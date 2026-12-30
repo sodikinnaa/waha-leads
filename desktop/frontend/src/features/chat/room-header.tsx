@@ -1,4 +1,4 @@
-import { Check, Link2, PanelRightClose, PanelRightOpen, RefreshCw, Trash2 } from "lucide-react";
+import { Check, ClipboardCopy, Link2, PanelRightClose, PanelRightOpen, RefreshCw, Trash2 } from "lucide-react";
 import { HandlerSwitch } from "@/components/handler";
 import { Button } from "@/components/ui/button";
 import { accountLabel } from "@/lib/accounts";
@@ -14,6 +14,8 @@ export function RoomHeader({
   accounts,
   copied,
   onCopyLink,
+  chatCopied,
+  onCopyChat,
   panelOpen,
   onTogglePanel,
   loading,
@@ -28,6 +30,9 @@ export function RoomHeader({
   accounts: Account[];
   copied: boolean;
   onCopyLink: (leadId: number) => void;
+  chatCopied: boolean;
+  /** Kosong = belum ada pesan untuk disalin. */
+  onCopyChat?: () => void;
   panelOpen: boolean;
   onTogglePanel: () => void;
   loading: boolean;
@@ -54,6 +59,18 @@ export function RoomHeader({
           {!isGroup(chat) && !chat.lead_id && !lead && " · bukan leads"}
         </div>
       </div>
+      <div className="flex shrink-0 items-center gap-0.5">
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={!onCopyChat}
+        onClick={onCopyChat}
+        aria-label="Salin chat"
+        title="Salin isi chat sebagai Markdown, untuk ditinjau AI"
+      >
+        {chatCopied ? <Check /> : <ClipboardCopy />}
+        <span className="hidden 2xl:inline">{chatCopied ? "Tersalin" : "Salin chat"}</span>
+      </Button>
       {leadId && (
         <Button
           variant="ghost"
@@ -81,6 +98,7 @@ export function RoomHeader({
           <Trash2 />
         </Button>
       )}
+      </div>
     </header>
       {/* Baris sendiri, supaya nama kontak tidak terhimpit di layar laptop. */}
       {leadId && !isGroup(chat) && (

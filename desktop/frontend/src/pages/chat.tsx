@@ -15,6 +15,7 @@ import { ColdNotice } from "@/features/chat/cold-notice";
 import { Composer } from "@/features/chat/composer";
 import { EmptyRoom, NoAccounts } from "@/features/chat/empty-states";
 import { chatKey, displayName, isGroup } from "@/features/chat/identity";
+import { chatMarkdown } from "@/features/chat/markdown";
 import { MessageList } from "@/features/chat/message-list";
 import { RoomHeader } from "@/features/chat/room-header";
 import { useDeepLink } from "@/features/chat/use-deep-link";
@@ -36,6 +37,18 @@ export function ChatPage({ onGoAccounts }: { onGoAccounts: () => void }) {
   const { lead } = room;
   const group = !!selected && isGroup(selected);
   const last = room.messages[room.messages.length - 1];
+
+  const [chatCopied, setChatCopied] = useState("");
+  async function copyChat(c: InboxChat) {
+    const text = chatMarkdown(c, lead, room.messages);
+    try {
+      await navigator.clipboard.writeText(text);
+      setChatCopied(room.key);
+      setTimeout(() => setChatCopied(""), 2000);
+    } catch {
+      window.prompt("Salin isi chat ini:", text);
+    }
+  }
 
   // Data terbaru chat terpilih (nama, status leads) dari daftar.
   const sel = selected ? ([...chats, ...(inbox.groups ?? [])].find((c) => chatKey(c) === room.key) ?? selected) : null;
@@ -128,6 +141,8 @@ export function ChatPage({ onGoAccounts }: { onGoAccounts: () => void }) {
               accounts={accounts}
               copied={link.copied}
               onCopyLink={(id) => void link.copyLink(id)}
+              chatCopied={chatCopied === room.key}
+              onCopyChat={room.messages.length ? () => void copyChat(sel) : undefined}
               panelOpen={panel}
               onTogglePanel={() => setPanel((v) => !v)}
               loading={room.loading}

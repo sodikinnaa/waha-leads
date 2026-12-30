@@ -222,7 +222,7 @@ def main() -> int:
             expect(page.get_by_text("Grup hanya bisa dibaca di sini.")).to_be_visible()
             room = page.locator("section").nth(1)
             expect(room.locator("textarea, input")).to_have_count(0)
-            expect(room.locator("button:not([data-media] button)")).to_have_count(1)  # hanya "Muat ulang", selain media
+            expect(room.locator("button:not([data-media] button)")).to_have_count(2)  # hanya "Salin chat" dan "Muat ulang", selain media
             expect(page.get_by_role("button", name="Hapus chat")).to_have_count(0)
             page.get_by_label("Cari chat").fill("tidak ada")
             expect(page.get_by_text("Tidak ada grup yang cocok.")).to_be_visible()
@@ -522,6 +522,18 @@ def main() -> int:
             dlg.get_by_role("button", name="Tutup").click()
 
         check("chat: balas dengan AI, pratinjau, alasan ditolak", answer_now)
+
+        def copy_chat():
+            page.locator("aside nav").get_by_text("Chat", exact=True).click()
+            page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+            page.locator("[data-chat]").filter(has_text="Akademi Musik Nada").click()
+            page.get_by_role("button", name="Salin chat").click()
+            text = page.evaluate("navigator.clipboard.readText()")
+            for want in ("# Chat WhatsApp: Akademi Musik Nada", "- ID leads: 15", "**Kami** (", "**Kontak** (", "> [gambar]\n> udah pake system barcode"):
+                assert want in text, f"{want!r} tidak ada di: {text[:600]}"
+            assert "81271" not in text, "nomor HP ikut tersalin"
+
+        check("chat: salin sebagai Markdown untuk AI", copy_chat)
 
         def chat_reply_toggle():
             page.locator("aside nav").get_by_text("Chat", exact=True).click()

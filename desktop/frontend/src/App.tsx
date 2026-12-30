@@ -130,7 +130,7 @@ export default function App() {
             <div className="text-sm font-semibold tracking-[0.08em] text-accent uppercase">Contoh Usaha</div>
             <div className="text-ink-3">Admin leads</div>
           </div>
-          <nav className="space-y-0.5">
+          <nav className="space-y-0.5 min-h-0 overflow-y-auto">
             {[...nav, { id: "servers" as Page, label: "Server WAHA", badge: null }, { id: "ai" as Page, label: "Penyedia AI", badge: null }, { id: "chatgpt" as Page, label: "ChatGPT", badge: null }, { id: "mcp" as Page, label: "Akses MCP", badge: null }, { id: "audit" as Page, label: "Biaya AI & audit", badge: null }].map((n) => (
               <button
                 key={n.id}
