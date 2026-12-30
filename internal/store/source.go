@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"strings"
@@ -308,14 +309,16 @@ func (s *Store) LinkLID(ctx context.Context, server, session, lid, phone string)
 
 // Tahapan satu balasan, menurut urutannya.
 const (
-	StageWebhook   = "webhook_received"
-	StageLead      = "lead_resolved"
-	StageEligible  = "eligibility_checked"
-	StageHuman     = "human_pause_checked"
-	StagePersona   = "persona_loaded"
-	StageAI        = "ai_generated"
-	StageValidated = "response_validated"
-	StageSent      = "message_sent"
+	StageWebhook  = "webhook_received"
+	StageLead     = "lead_resolved"
+	StageEligible = "eligibility_checked"
+	StageHuman    = "human_pause_checked"
+	StagePersona  = "persona_loaded"
+	StageAI       = "ai_generated"
+	// StageClassified memuat Decision: jenis pesan dan boleh tidaknya dikirim otomatis.
+	StageClassified = "message_classified"
+	StageValidated  = "response_validated"
+	StageSent       = "message_sent"
 
 	TraceOK   = "ok"
 	TraceSkip = "skip" // berhenti di sini karena aturan
@@ -350,12 +353,52 @@ CREATE TABLE IF NOT EXISTS auto_reply_resets (
 );
 `
 
+// migrateTrace menambah keputusan terstruktur ke jejak.
+func migrateTrace(db *sql.DB) error {
+	var have int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('auto_reply_trace') WHERE name = 'decision'`).Scan(&have); err != nil || have > 0 {
+		return err
+	}
+	_, err := db.Exec(`ALTER TABLE auto_reply_trace ADD COLUMN decision TEXT NOT NULL DEFAULT ''`)
+	return err
+}
+
 type Trace struct {
 	ReplyID int64  `json:"reply_id,omitempty"` // 0 = dilewati sebelum masuk antrean
 	Stage   string `json:"stage"`
 	Result  string `json:"result"`
 	Reason  string `json:"reason,omitempty"`
 	TS      int64  `json:"at"`
+	// Decision hanya ada di StageClassified.
+	Decision *TraceDecision `json:"decision,omitempty"`
+}
+
+// ReplyAbility memisahkan menulis draft, mengirim otomatis, dan mengirim atas
+// persetujuan orang. Satu penghalang tidak menutup semuanya.
+type ReplyAbility struct {
+	CanDraft    bool `json:"can_generate_draft"`
+	CanAutoSend bool `json:"can_auto_send"`
+	NeedsReview bool `json:"requires_human_review"`
+	// CanManualSend: orang boleh mengirimnya, lewat tombol Kirim atau kotak ketik.
+	CanManualSend bool `json:"can_manual_send"`
+	// Blocker: yang menahan pengiriman otomatis atau draftnya. Source: persona,
+	// system_prompt, classifier, output_validation, atau backend.
+	BlockerReason string `json:"blocker_reason,omitempty"`
+	BlockerSource string `json:"blocker_source,omitempty"`
+}
+
+// TraceDecision: keputusan untuk satu balasan. Tanpa isi pesan.
+type TraceDecision struct {
+	ReplyAbility
+	Class       string `json:"classification"`
+	ClassReason string `json:"classification_reason,omitempty"`
+	Persona     string `json:"persona"`
+	// Manual: draft diminta CS, bukan auto balas.
+	Manual   bool   `json:"manual"`
+	Draft    string `json:"draft_status"`
+	Handover string `json:"handover_reason,omitempty"`
+	// Attachments: jenis lampiran di pesan yang dijawab. AI tidak membukanya.
+	Attachments []string `json:"attachments,omitempty"`
 }
 
 // StageOf: tahap tempat satu kode penghalang diperiksa.
@@ -367,8 +410,16 @@ func StageOf(block string) string {
 }
 
 func addTrace(ctx context.Context, q querier, server, session, contact string, t Trace) error {
-	_, err := q.ExecContext(ctx, `INSERT INTO auto_reply_trace (server, session, contact, reply_id, stage, result, reason, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		server, session, contact, nullID(t.ReplyID), t.Stage, t.Result, t.Reason, t.TS)
+	decision := ""
+	if t.Decision != nil {
+		b, err := json.Marshal(t.Decision)
+		if err != nil {
+			return err
+		}
+		decision = string(b)
+	}
+	_, err := q.ExecContext(ctx, `INSERT INTO auto_reply_trace (server, session, contact, reply_id, stage, result, reason, ts, decision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		server, session, contact, nullID(t.ReplyID), t.Stage, t.Result, t.Reason, t.TS, decision)
 	return err
 }
 
@@ -377,7 +428,7 @@ func (s *Store) AddTrace(ctx context.Context, server, session, contact string, t
 }
 
 func (s *Store) traces(ctx context.Context, tail string, args ...any) ([]Trace, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT COALESCE(reply_id, 0), stage, result, reason, ts FROM auto_reply_trace `+tail, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT COALESCE(reply_id, 0), stage, result, reason, ts, decision FROM auto_reply_trace `+tail, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -385,8 +436,14 @@ func (s *Store) traces(ctx context.Context, tail string, args ...any) ([]Trace, 
 	out := []Trace{}
 	for rows.Next() {
 		var t Trace
-		if err := rows.Scan(&t.ReplyID, &t.Stage, &t.Result, &t.Reason, &t.TS); err != nil {
+		var decision string
+		if err := rows.Scan(&t.ReplyID, &t.Stage, &t.Result, &t.Reason, &t.TS, &decision); err != nil {
 			return nil, err
+		}
+		if decision != "" {
+			if err := json.Unmarshal([]byte(decision), &t.Decision); err != nil {
+				return nil, err
+			}
 		}
 		out = append(out, t)
 	}

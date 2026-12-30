@@ -27,6 +27,14 @@ type RetryPreview struct {
 	Session     string `json:"session"`
 	ConfirmCode string `json:"confirm_code,omitempty"`
 	Note        string `json:"note"`
+	// Class dan alasannya. Tidak menghalangi draft.
+	Class       string `json:"classification,omitempty"`
+	ClassReason string `json:"classification_reason,omitempty"`
+	store.ReplyAbility
+	// Attachments: jenis lampiran di pesan yang dijawab; AI tidak membukanya.
+	Attachments []string `json:"attachments,omitempty"`
+	// Warning: hal di Reply yang harus dicek sebelum dikirim.
+	Warning string `json:"warning,omitempty"`
 }
 
 type pendingRetry struct {
@@ -121,10 +129,29 @@ func (a *App) checkRetry(ctx context.Context, id int64) (*store.Reply, *store.Le
 	return j, l, n, nil
 }
 
+// sendHold: alasan AI tidak boleh mengirim sekarang walau draftnya boleh
+// ditulis. Manual = orang tetap bisa mengirimnya dari kotak ketik.
+type sendHold struct {
+	Reason string
+	Manual bool
+}
+
+// approvedText: isi yang diubah orang sebelum menyetujuinya; kosong = tetap.
+func approvedText(s string) (string, error) {
+	if s = strings.TrimSpace(s); len([]rune(s)) > 4000 {
+		return "", errors.New("pesan maksimal 4000 karakter")
+	}
+	return s, nil
+}
+
 // RetryReply mencoba lagi satu balasan yang gagal atau dilewati. Tanpa kode: AI
 // menulis ulang dan hasilnya ditunjukkan. Dengan kode: teks itu persis masuk
-// antrean kirim, setelah semua syarat dicek ulang.
-func (a *App) RetryReply(ctx context.Context, id int64, code string) (*RetryPreview, error) {
+// antrean kirim (atau text, kalau orang mengubahnya), setelah semua syarat dicek ulang.
+func (a *App) RetryReply(ctx context.Context, id int64, code, text string) (*RetryPreview, error) {
+	text, err := approvedText(text)
+	if err != nil {
+		return nil, err
+	}
 	if code != "" {
 		a.replyMu.Lock()
 		p, ok := a.retries[code]
@@ -132,6 +159,9 @@ func (a *App) RetryReply(ctx context.Context, id int64, code string) (*RetryPrev
 		a.replyMu.Unlock()
 		if !ok || a.now().After(p.Expires) || p.Want != nil || p.Reply.ID != id {
 			return nil, errRetryCode
+		}
+		if text != "" {
+			p.Reply.Body = text
 		}
 		if _, _, _, err := a.checkRetry(ctx, id); err != nil {
 			return nil, err
@@ -150,12 +180,13 @@ func (a *App) RetryReply(ctx context.Context, id int64, code string) (*RetryPrev
 	if err != nil {
 		return nil, err
 	}
-	return a.previewReply(ctx, j, l, n, "Dicoba lagi", nil)
+	return a.previewReply(ctx, j, l, n, "Dicoba lagi", nil, sendHold{})
 }
 
-// previewReply meminta AI menulis balasan j dan menyimpan teksnya di memori
-// sampai disetujui. want: lihat pendingRetry.
-func (a *App) previewReply(ctx context.Context, j *store.Reply, l *store.Lead, n *store.ReplyNumber, label string, want *store.Unanswered) (*RetryPreview, error) {
+// previewReply meminta AI menulis draft balasan j dan menyimpan teksnya di memori
+// sampai disetujui CS. Draft terpisah dari izin kirim otomatis: pesan mesin pun
+// boleh dijawab kalau CS yang memintanya. want: lihat pendingRetry.
+func (a *App) previewReply(ctx context.Context, j *store.Reply, l *store.Lead, n *store.ReplyNumber, label string, want *store.Unanswered, hold sendHold) (*RetryPreview, error) {
 	cfg, err := a.ReplyConfig(ctx)
 	if err != nil {
 		return nil, err
@@ -183,13 +214,25 @@ func (a *App) previewReply(ctx context.Context, j *store.Reply, l *store.Lead, n
 			return
 		}
 		_ = a.Store.AddReplyUsage(context.WithoutCancel(ctx), j.ID, u)
-	}}, prov, persona, l, msgs, j.FirstTS, fresh)
+	}}, prov, persona, l, msgs, j.FirstTS, fresh, true)
 	if err != nil {
 		return nil, err
 	}
-	a.traceDecision(ctx, j, d, prov)
-	out := &RetryPreview{ReplyID: j.ID, Incoming: j.Incoming, Reply: d.Body, Result: d.Reason, Error: d.Err, To: j.Contact, Session: j.Session, Note: "Tidak ada yang dikirim. AI tetap tidak bisa menjawab; balas lewat Chat."}
-	if d.Status != store.ReplyReady {
+	a.traceDecision(ctx, j, d, prov, persona.Name, true)
+	out := &RetryPreview{ReplyID: j.ID, Incoming: j.Incoming, Reply: d.Body, Result: d.Reason, Error: d.Err, To: j.Contact, Session: j.Session, Note: "Tidak ada yang dikirim. AI tidak membuat draft; balas lewat Chat.",
+		Class: d.Class, ClassReason: d.ClassReason, Warning: d.Warn, ReplyAbility: d.ability(), Attachments: d.Attach}
+	if hold.Reason != "" {
+		out.CanAutoSend, out.NeedsReview, out.BlockerReason, out.BlockerSource = false, out.CanDraft, hold.Reason, BlockBackend
+		out.CanManualSend = out.CanManualSend && hold.Manual
+	} else if out.CanAutoSend && !n.Auto {
+		out.CanAutoSend, out.NeedsReview, out.BlockerReason, out.BlockerSource = false, true, "Mode nomor ini Tinjau dulu.", BlockBackend
+	}
+	if !d.draft() {
+		return out, nil
+	}
+	if hold.Reason != "" {
+		// Draft untuk dipakai orang; AI sendiri tidak boleh mengirim sekarang.
+		out.Result, out.Note = "siap", "DRAFT. AI tidak bisa mengirimnya sekarang: "+hold.Reason
 		return out, nil
 	}
 	code, err := randomCode()
@@ -209,7 +252,7 @@ func (a *App) previewReply(ctx context.Context, j *store.Reply, l *store.Lead, n
 	}
 	a.retries[code] = pendingRetry{Reply: *j, Expires: a.now().Add(10 * time.Minute), Want: want, Usage: usage}
 	out.Result, out.ConfirmCode = "siap", code
-	out.Note = "BELUM dikirim. Tunjukkan teksnya ke pemilik; hanya setelah pemilik setuju, panggil lagi dengan reply_id atau lead_id yang sama dan confirm_code. Kode berlaku 10 menit dan sekali pakai."
+	out.Note = "DRAFT, BELUM dikirim. Tunjukkan teks beserta warning-nya ke pemilik; hanya setelah pemilik setuju, panggil lagi dengan reply_id atau lead_id yang sama dan confirm_code. Kode berlaku 10 menit dan sekali pakai."
 	return out, nil
 }
 

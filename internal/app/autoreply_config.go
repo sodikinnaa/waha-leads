@@ -734,6 +734,10 @@ type ReplyTest struct {
 	TokensIn  int      `json:"tokens_in"`
 	TokensOut int      `json:"tokens_out"`
 	LatencyMS int64    `json:"latency_ms"`
+	// Jenis pesannya, dan izin menurut isinya.
+	Class       string `json:"classification,omitempty"`
+	ClassReason string `json:"classification_reason,omitempty"`
+	store.ReplyAbility
 }
 
 // TestReply mensimulasikan satu pesan masuk. Tidak mengirim, tidak mengantre,
@@ -836,17 +840,18 @@ func (a *App) TestReply(ctx context.Context, in ReplyTestInput) (*ReplyTest, err
 	msgs = append(msgs, store.Message{Body: in.Message, TS: since})
 	d, err := a.composeReply(ctx, aiCall{Purpose: usageReplyTest, Track: func(u store.AIUsage) {
 		out.AICalled, out.TokensIn, out.TokensOut, out.LatencyMS = true, out.TokensIn+u.TokensIn, out.TokensOut+u.TokensOut, out.LatencyMS+u.Latency.Milliseconds()
-	}}, prov, p, l, msgs, since, fresh)
+	}}, prov, p, l, msgs, since, fresh, false)
 	if err != nil {
 		return nil, err
 	}
 	out.Reply, out.Reason, out.Error = d.Body, d.Reason, d.Err
+	out.Class, out.ClassReason, out.ReplyAbility = d.Class, d.ClassReason, d.ability()
 	switch {
 	case d.Status == store.ReplyDiscarded:
 		out.Result = "tidak_dibalas"
 	case d.Status == store.ReplyHandover:
 		out.Result = "serahkan_ke_cs"
-	case n.Auto:
+	case n.Auto && d.Status == store.ReplyReady:
 		out.Result = "kirim"
 	default:
 		out.Result = "draft"

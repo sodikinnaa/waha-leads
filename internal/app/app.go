@@ -63,9 +63,10 @@ type App struct {
 	clients map[string]*waha.Client
 	names   []string // urutan sesuai waktu ditambahkan
 
-	mu      sync.Mutex
-	pending map[string]pendingSend
-	deletes map[string]pendingDelete // hapus sesi yang menunggu konfirmasi
+	mu          sync.Mutex
+	pending     map[string]pendingSend
+	deletes     map[string]pendingDelete     // hapus sesi yang menunggu konfirmasi
+	leadDeletes map[string]pendingLeadDelete // hapus leads yang menunggu konfirmasi
 
 	// Halaman Chat: cache daftar nomor dan nomor di balik @lid.
 	inbox inboxCache
@@ -580,7 +581,7 @@ func (a *App) SyncLeadChat(ctx context.Context, l *store.Lead) error {
 			continue
 		}
 		if _, err := a.Store.RecordMessage(ctx, m.ID, l.Phone, store.Message{
-			Server: l.WAServer, Session: l.WASession, ChatID: chatID, FromMe: m.FromMe, Body: m.Body, TS: m.Timestamp,
+			Server: l.WAServer, Session: l.WASession, ChatID: chatID, FromMe: m.FromMe, Body: m.Body, TS: m.Timestamp, Media: m.Attachment(), Quote: m.Quoted(),
 		}); err != nil {
 			return err
 		}
@@ -694,7 +695,7 @@ func (a *App) handleEvent(ctx context.Context, server string, ev waha.Event) (cu
 	if err != nil || ts <= deleted {
 		return customer, err
 	}
-	rec := store.Message{Server: server, Session: ev.Session, ChatID: chatID, FromMe: m.FromMe, Body: m.Body, TS: ts}
+	rec := store.Message{Server: server, Session: ev.Session, ChatID: chatID, FromMe: m.FromMe, Body: m.Body, TS: ts, Media: m.Attachment(), Quote: m.Quoted()}
 	if m.FromMe && m.Source == "app" {
 		rec.Source = store.SourceExternal
 	}

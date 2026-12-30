@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -122,7 +123,33 @@ func registerAutoSend(mux *http.ServeMux, a *app.App, adminOnly func(http.Handle
 			writeErr(w, err)
 			return
 		}
+		a.Audit(r.Context(), "dashboard", "hapus_leads", "dipilih satu per satu", true, fmt.Sprintf("%d leads: %s", n, strings.Trim(fmt.Sprint(in.LeadIDs), "[]")))
 		writeJSON(w, http.StatusOK, map[string]int{"deleted": n})
+	}))
+	// Hapus menurut filter: tanpa confirm_code hanya pratinjau.
+	mux.Handle("POST /api/leads/delete-filter", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Status      string `json:"status"`
+			WACheck     string `json:"wa_check"`
+			Label       string `json:"label"`
+			Q           string `json:"q"`
+			Server      string `json:"server"`
+			Session     string `json:"session"`
+			HasDraft    *bool  `json:"has_draft"`
+			ConfirmCode string `json:"confirm_code"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		res, err := a.DeleteLeads(r.Context(), "dashboard", store.LeadDelete{Filter: store.LeadFilter{
+			Status: in.Status, WACheck: in.WACheck, Label: in.Label, Q: in.Q, HasDraft: in.HasDraft,
+			Account: store.Account{Server: strings.TrimSpace(in.Server), Session: strings.TrimSpace(in.Session)},
+		}}, strings.TrimSpace(in.ConfirmCode))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
 	}))
 	mux.Handle("POST /api/leads/assign", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {

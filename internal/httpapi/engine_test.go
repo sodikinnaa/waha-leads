@@ -435,7 +435,7 @@ func TestCobaLagi(t *testing.T) {
 		re.say(answer("Teks lain", nil)) // yang dikirim tetap teks yang disetujui
 		var wg sync.WaitGroup
 		for _, code := range []string{p.ConfirmCode, p.ConfirmCode, p2.ConfirmCode} {
-			wg.Go(func() { re.app.RetryReply(context.Background(), id, code) })
+			wg.Go(func() { re.app.RetryReply(context.Background(), id, code, "") })
 		}
 		wg.Wait()
 		re.tick(time.Second)
@@ -521,7 +521,7 @@ func TestJejakTahapan(t *testing.T) {
 			t.Errorf("isi pesan di jejak: %+v", x)
 		}
 	}
-	if len(last) != 8 || strings.Contains(s, aiKey) {
+	if len(last) != 9 || strings.Contains(s, aiKey) {
 		t.Fatalf("tahapan: %v", last)
 	}
 	for stage, r := range last {

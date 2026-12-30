@@ -36,9 +36,9 @@ func (a *App) DiscardReply(id int64) error {
 	return a.call(http.MethodPost, idPath("/api/autoreply/drafts/", id, "/discard"), nil, nil)
 }
 
-func (a *App) RetryAutoReply(id int64, code string) (any, error) {
+func (a *App) RetryAutoReply(id int64, code, text string) (any, error) {
 	var out any
-	return out, a.slow(http.MethodPost, idPath("/api/autoreply/", id, "/retry"), map[string]string{"confirm_code": code}, &out)
+	return out, a.slow(http.MethodPost, idPath("/api/autoreply/", id, "/retry"), map[string]string{"confirm_code": code, "text": text}, &out)
 }
 
 func (a *App) AutoReplyHistory(before int64) (any, error) {
@@ -69,8 +69,8 @@ func (a *App) AssignHandler(items []map[string]any, to string) (any, error) {
 }
 
 // AnswerWithAI: AI menjawab pesan leads yang belum dijawab. code kosong = pratinjau.
-func (a *App) AnswerWithAI(target map[string]any, code string) (any, error) {
-	body := map[string]any{"confirm_code": code}
+func (a *App) AnswerWithAI(target map[string]any, code, text string) (any, error) {
+	body := map[string]any{"confirm_code": code, "text": text}
 	for _, k := range []string{"server", "session", "lead_id"} {
 		body[k] = target[k]
 	}

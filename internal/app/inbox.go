@@ -509,7 +509,7 @@ func (a *App) mergeRecorded(ctx context.Context, msgs []InboxMessage, leadID int
 			continue
 		}
 		msgs = append(msgs, InboxMessage{ID: m.Key, FromMe: m.FromMe, Body: m.Body, TS: m.TS,
-			HasMedia: m.File != nil || m.Body == "", File: m.File, ChatID: m.ChatID})
+			HasMedia: m.File != nil || m.Body == "" || m.Media != "", File: m.File, ChatID: m.ChatID})
 	}
 	sort.SliceStable(msgs, func(i, j int) bool { return msgs[i].TS < msgs[j].TS })
 	if len(msgs) > limit {

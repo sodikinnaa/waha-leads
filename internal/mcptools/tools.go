@@ -2,7 +2,7 @@
 //
 // Ada tiga server MCP:
 //   - harian (/mcp): chat, leads, auto kirim, rekap, memantau, dan melihat fitur AI; 35 tools.
-//   - admin (/mcp/admin): tools harian + 24 tools kelola sesi, AI, auto balas, dan audit.
+//   - admin (/mcp/admin): tools harian + 25 tools kelola sesi, leads, AI, auto balas, dan audit.
 //   - ChatGPT (/mcp/chatgpt): tools harian + 6 tools kelola sesi, 15 tools AI, auto balas, auto follow up, dan template, + widget QR login.
 package mcptools
 
@@ -80,6 +80,7 @@ func NewServer(a *app.App, admin bool) *server.MCPServer {
 		registerAdmin(s, a)
 		registerAISettings(s, a)
 		registerSaveTemplate(s, a)
+		registerDeleteLeads(s, a, actor)
 		registerInsightActions(s, a)
 		registerAutoReplyActions(s, a)
 		registerFollowUpActions(s, a)
@@ -97,6 +98,7 @@ func NewChatGPTServer(a *app.App) *server.MCPServer {
 	registerSessions(s, a, "get_session_qr", true)
 	registerAISettings(s, a)
 	registerSaveTemplate(s, a)
+	registerDeleteLeads(s, a, "chatgpt")
 	registerInsightActions(s, a)
 	registerAutoReplyActions(s, a)
 	registerFollowUpActions(s, a)

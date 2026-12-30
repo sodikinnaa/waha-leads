@@ -197,6 +197,12 @@ func Open(path string) (*Store, error) {
 	if err := migrateQuote(db); err != nil {
 		return nil, fmt.Errorf("migrasi kutipan balasan: %w", err)
 	}
+	if err := migrateMedia(db); err != nil {
+		return nil, fmt.Errorf("migrasi lampiran pesan: %w", err)
+	}
+	if err := migrateTrace(db); err != nil {
+		return nil, fmt.Errorf("migrasi jejak auto balas: %w", err)
+	}
 	if err := dropLocalCopies(db); err != nil {
 		return nil, fmt.Errorf("rapikan pesan dobel: %w", err)
 	}
@@ -333,6 +339,39 @@ func dropLocalCopies(db *sql.DB) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// migrateMedia menambah jenis lampiran dan kutipan. Pesan lama dilengkapi saat
+// riwayatnya dibaca ulang dari WAHA.
+func migrateMedia(db *sql.DB) error {
+	for _, col := range []string{"media", "quote"} {
+		var have int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name = ?`, col).Scan(&have); err != nil {
+			return err
+		}
+		if have == 0 {
+			if _, err := db.Exec(`ALTER TABLE messages ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// IncomingText: pesan pelanggan untuk dibaca orang, beserta jenis lampirannya.
+func IncomingText(body, media string) string {
+	body = strings.TrimSpace(body)
+	note := "(lampiran)"
+	if media != "" && media != waha.AttachOther {
+		note = "(lampiran: " + media + ")"
+	}
+	switch {
+	case body == "":
+		return note
+	case media != "":
+		return body + "\n" + note
+	}
+	return body
 }
 
 // messageKey: bagian unik dari messages.id ("server|session|idWAHA").
@@ -788,6 +827,10 @@ type Message struct {
 	// Source: asal pesan keluar (lihat SourceManualCS dst.). Saat mencatat, ini
 	// petunjuk dari pemanggil; catatan kiriman sendiri tetap menang.
 	Source string `json:"message_source,omitempty"`
+	// Media: jenis lampirannya (waha.Attach*), kosong = tidak ada atau tidak tercatat.
+	// Quote: potongan pesan yang dikutip.
+	Media string `json:"media,omitempty"`
+	Quote string `json:"quote,omitempty"`
 }
 
 // RecordMessage menyimpan pesan dari webhook dan memperbarui leads yang
@@ -824,6 +867,16 @@ func (s *Store) RecordMessage(ctx context.Context, wahaID, phone string, m Messa
 	if known && m.Source != "" && m.Source != SourceUnknown {
 		// Tadinya tercatat dari riwayat, yang tidak menyebut pengirimnya.
 		if r, err := tx.ExecContext(ctx, `UPDATE messages SET message_source = ? WHERE id = ? AND message_source IN ('', 'unknown')`, m.Source, oldID); err != nil {
+			return nil, err
+		} else if n, _ := r.RowsAffected(); n > 0 {
+			upgraded = true
+		}
+	}
+
+	if known && (m.Media != "" || m.Quote != "") {
+		// Dicatat versi lama, tanpa jenis lampiran dan kutipan.
+		if r, err := tx.ExecContext(ctx, `UPDATE messages SET media = CASE WHEN media = '' THEN ? ELSE media END, quote = CASE WHEN quote = '' THEN ? ELSE quote END
+			WHERE id = ? AND ((media = '' AND ? != '') OR (quote = '' AND ? != ''))`, m.Media, m.Quote, oldID, m.Media, m.Quote); err != nil {
 			return nil, err
 		} else if n, _ := r.RowsAffected(); n > 0 {
 			upgraded = true
@@ -895,9 +948,9 @@ func (s *Store) RecordMessage(ctx context.Context, wahaID, phone string, m Messa
 	case known && !leadID.Valid:
 		// Nomornya kali ini tidak terbaca, tapi pesannya sudah ada di leads-nya.
 	default:
-		_, err = tx.ExecContext(ctx, `INSERT INTO messages (id, lead_id, server, session, chat_id, from_me, body, ts, msg_key, message_source)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
-			m.Server+"|"+m.Session+"|"+wahaID, leadID, m.Server, m.Session, m.ChatID, m.FromMe, m.Body, m.TS, key, m.Source)
+		_, err = tx.ExecContext(ctx, `INSERT INTO messages (id, lead_id, server, session, chat_id, from_me, body, ts, msg_key, message_source, media, quote)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
+			m.Server+"|"+m.Session+"|"+wahaID, leadID, m.Server, m.Session, m.ChatID, m.FromMe, m.Body, m.TS, key, m.Source, m.Media, m.Quote)
 	}
 	if err != nil {
 		return nil, err
@@ -913,7 +966,7 @@ func (s *Store) RecordMessage(ctx context.Context, wahaID, phone string, m Messa
 
 // LeadMessages: pesan terakhir sebuah leads, urut lama ke baru.
 func (s *Store) LeadMessages(ctx context.Context, leadID int64, limit int) ([]Message, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, server, session, chat_id, from_me, body, ts, message_source FROM
+	rows, err := s.db.QueryContext(ctx, `SELECT id, server, session, chat_id, from_me, body, ts, message_source, media, quote FROM
 		(SELECT * FROM messages WHERE lead_id = ? ORDER BY ts DESC LIMIT ?) ORDER BY ts`, leadID, limit)
 	if err != nil {
 		return nil, err
@@ -926,7 +979,7 @@ func (s *Store) LeadMessages(ctx context.Context, leadID int64, limit int) ([]Me
 			m  Message
 			id string
 		)
-		if err := rows.Scan(&id, &m.Server, &m.Session, &m.ChatID, &m.FromMe, &m.Body, &m.TS, &m.Source); err != nil {
+		if err := rows.Scan(&id, &m.Server, &m.Session, &m.ChatID, &m.FromMe, &m.Body, &m.TS, &m.Source, &m.Media, &m.Quote); err != nil {
 			return nil, err
 		}
 		// id = "server|session|idWAHA"

@@ -236,8 +236,8 @@ export const webApi: Api = {
   PauseAutoReply: (input) => request("POST", "/api/autoreply/pause", input),
   ApproveReply: (id, body) => request("POST", `/api/autoreply/drafts/${id}/approve`, { body }),
   DiscardReply: (id) => request("POST", `/api/autoreply/drafts/${id}/discard`),
-  RetryAutoReply: (id, code) => request("POST", `/api/autoreply/${id}/retry`, { confirm_code: code }),
-  AnswerWithAI: (target, code) => request("POST", "/api/autoreply/answer", { ...target, confirm_code: code }),
+  RetryAutoReply: (id, code, text = "") => request("POST", `/api/autoreply/${id}/retry`, { confirm_code: code, text }),
+  AnswerWithAI: (target, code, text = "") => request("POST", "/api/autoreply/answer", { ...target, confirm_code: code, text }),
   AutoReplyHistory: (before) => request("GET", `/api/autoreply/history?before=${before}`),
   TestAutoReply: (input) => request("POST", "/api/autoreply/test", input),
   Handlers: (items) => request("POST", "/api/handlers", { items }),
@@ -246,6 +246,7 @@ export const webApi: Api = {
     request("GET", `/api/autoreply/chat?server=${enc(server)}&session=${enc(session)}&lead_id=${leadId}`),
   ApplyDrafts: (input) => request("POST", "/api/leads/drafts", input),
   DeleteLeads: (ids) => request("POST", "/api/leads/delete", { lead_ids: ids }),
+  DeleteLeadsByFilter: (filter, code) => request("POST", "/api/leads/delete-filter", { ...filter, confirm_code: code }),
   AssignLeads: (input) => request("POST", "/api/leads/assign", input),
   Candidates: (f) =>
     request(

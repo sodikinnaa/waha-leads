@@ -4,13 +4,14 @@
 import { Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { HANDLER_CHANGED } from "@/components/handler";
+import { draftStatus, ReplyDraft } from "@/components/reply-draft";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { api, errorText, type HandlerRef, type RetryPreview } from "@/lib/api";
 import { useGuard } from "@/lib/session";
 
 /** Pasang dengan key per pesan terakhir, supaya keadaannya mulai lagi di pesan baru. */
-export function AnswerNow({ target, name, onSent }: { target: HandlerRef; name: string; /** Muat ulang ruang chat. */ onSent: () => void }) {
+export function AnswerNow({ target, name, onSent, onUse }: { target: HandlerRef; name: string; /** Muat ulang ruang chat. */ onSent: () => void; /** Taruh draft di kotak ketik. */ onUse: (text: string) => void }) {
   const guard = useGuard();
   const [state, setState] = useState<"idle" | "writing" | "sending">("idle");
   const [preview, setPreview] = useState<RetryPreview | null>(null);
@@ -38,11 +39,11 @@ export function AnswerNow({ target, name, onSent }: { target: HandlerRef; name: 
     }
   }
 
-  async function send(code: string) {
+  async function send(code: string, text: string) {
     setPreview(null);
     setState("sending");
     try {
-      await guard(api.AnswerWithAI(target, code));
+      await guard(api.AnswerWithAI(target, code, text));
       // Dikirim di latar; hasilnya terlihat di chat. Kalau gagal, tombolnya kembali.
       const later = (ms: number, fn: () => void) => timers.current.push(window.setTimeout(fn, ms));
       for (const ms of [2000, 5000, 9000]) {
@@ -59,11 +60,10 @@ export function AnswerNow({ target, name, onSent }: { target: HandlerRef; name: 
     }
   }
 
-  const ready = !!preview?.confirm_code;
   const open = !!preview || !!error;
   return (
     <>
-      <Button size="sm" className="ml-auto shrink-0" disabled={state !== "idle"} onClick={() => void write()} title="AI menjawab pesan yang belum dibalas. Teksnya ditunjukkan dulu.">
+      <Button size="sm" className="ml-auto shrink-0" disabled={state !== "idle"} onClick={() => void write()} title="AI menulis draft untuk pesan yang belum dibalas. Tidak ada yang terkirim sebelum Anda menyetujuinya.">
         <Sparkles />
         {state === "writing" ? "AI menulis…" : state === "sending" ? "Mengirim…" : "Balas dengan AI"}
       </Button>
@@ -77,25 +77,32 @@ export function AnswerNow({ target, name, onSent }: { target: HandlerRef; name: 
       >
         {open && (
           <DialogContent
-            className="w-[520px]"
+            className="w-[660px]"
             title={`Balas ${name} dengan AI`}
-            description={error ? "Belum bisa dibalas AI." : ready ? "AI sudah menulis balasan. Belum dikirim." : "AI tidak bisa menjawab ini. Balas sendiri di chat."}
+            description={error ? "Draft belum dibuat." : draftStatus(preview!)}
           >
-            {preview?.incoming && (
-              <p className="mb-2 max-h-32 overflow-y-auto border-l-2 border-line-strong pl-2 break-words whitespace-pre-wrap text-ink-2">{preview.incoming}</p>
+            {preview && !error ? (
+              <ReplyDraft
+                incoming={preview.incoming}
+                preview={preview}
+                busy={state === "writing"}
+                onSend={(text) => void send(preview.confirm_code!, text)}
+                onUse={(text) => {
+                  setPreview(null);
+                  onUse(text);
+                }}
+                onRegenerate={() => void write()}
+              />
+            ) : (
+              <>
+                <p className="text-warn">{error}</p>
+                <div className="mt-3 flex justify-end">
+                  <DialogClose asChild>
+                    <Button>Tutup</Button>
+                  </DialogClose>
+                </div>
+              </>
             )}
-            {preview?.reply && <p className="max-h-60 overflow-y-auto break-words whitespace-pre-wrap">{preview.reply}</p>}
-            {!ready && <p className="text-warn">{error || preview?.error || preview?.result}</p>}
-            <div className="mt-3 flex justify-end gap-2">
-              <DialogClose asChild>
-                <Button>{ready ? "Batal" : "Tutup"}</Button>
-              </DialogClose>
-              {ready && (
-                <Button variant="primary" onClick={() => void send(preview.confirm_code!)}>
-                  Kirim
-                </Button>
-              )}
-            </div>
           </DialogContent>
         )}
       </Dialog>

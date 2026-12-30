@@ -22,7 +22,7 @@ type replyEnv struct {
 }
 
 func answer(reply string, over map[string]any) string {
-	m := map[string]any{"reply": reply, "can_answer": true, "needs_human": false, "human_reason": "", "automated": false}
+	m := map[string]any{"classification": "human_message", "reply": reply, "can_answer": true, "needs_human": false, "human_reason": ""}
 	for k, v := range over {
 		m[k] = v
 	}
@@ -599,7 +599,7 @@ func TestAutoBalasSerahkanKeCS(t *testing.T) {
 		"JSON tidak lengkap":  {answer: `{"reply":"Halo"}`, reason: "AI gagal", asks: 2},
 		"penyedia gangguan":   {status: 500, reason: "AI gagal", asks: 1},
 		"hanya lampiran":      {body: "-", more: map[string]any{"body": "", "hasMedia": true}, reason: "lampiran", asks: 0},
-		"dinilai bot oleh AI": {answer: answer("", map[string]any{"automated": true}), asks: 1},
+		"dinilai bot oleh AI": {answer: answer("", map[string]any{"classification": "automated_menu"}), asks: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			re := setupReply(t, true)

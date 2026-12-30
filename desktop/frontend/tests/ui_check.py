@@ -162,6 +162,35 @@ def main() -> int:
 
         check("hapus leads: dari panel dan massal", delete_leads)
 
+        def delete_by_filter():
+            page.locator("aside nav").get_by_text("Leads", exact=True).click()
+            tab(page, "Semua").click()
+            hapus, dlg = page.get_by_role("button", name="Hapus sesuai filter"), page.get_by_role("dialog")
+            wa = page.get_by_label("Filter status nomor WA")
+            expect(hapus).to_be_disabled()
+            total = tab_count(page, "Semua")
+            # Nomor valid tidak pernah ikut.
+            wa.select_option("ok")
+            hapus.click()
+            expect(dlg.get_by_text("Tidak ada yang bisa dihapus")).to_be_visible()
+            expect(dlg.get_by_text("nomornya valid")).to_be_visible()
+            dlg.get_by_role("button", name="Tutup").click()
+            wa.select_option("invalid")
+            tab(page, "Belum dichat").click()
+            hapus.click()
+            n = len(dlg.locator("[data-delete-ids]").inner_text().split(","))
+            expect(dlg.get_by_text("Filter: Belum dichat, WA tidak valid.")).to_be_visible()
+            dlg.get_by_role("button", name="Batal").click()
+            expect(tab(page, "Semua")).to_have_text(re.compile(rf"{total}$"))
+            hapus.click()
+            dlg.get_by_role("button", name=f"Hapus {n} leads").click()
+            expect(page.get_by_text(f"{n} leads dihapus.")).to_be_visible()
+            expect(tab(page, "Semua")).to_have_text(re.compile(rf"{total - n}$"))
+            wa.select_option("")
+            tab(page, "Semua").click()
+
+        check("hapus leads sesuai filter: pratinjau, yang dilindungi, konfirmasi", delete_by_filter)
+
         def delete_chat():
             page.locator("aside nav").get_by_text("Chat", exact=True).click()
             items = page.get_by_role("tab", name=re.compile("^Semua"))
@@ -444,11 +473,15 @@ def main() -> int:
             ai.click()
             page.get_by_role("radiogroup", name="Dipegang").get_by_role("radio", name="CS").click()
             expect(page.get_by_role("radio", name="CS")).to_be_checked()
-            # Dipegang CS: alasannya jelas dan tidak ada yang dikirim.
+            # Dipegang CS: draft tetap ada, AI tidak bisa mengirimnya, CS bisa memakainya.
             page.get_by_role("button", name="Balas dengan AI").click()
             dlg = page.get_by_role("dialog")
-            expect(dlg.get_by_text("Pilih AI dulu")).to_be_visible()
-            dlg.get_by_role("button", name="Tutup").click()
+            expect(dlg.get_by_text("Draft AI berhasil dibuat. Periksa sebelum dikirim.")).to_be_visible()
+            expect(dlg.get_by_text("sedang dipegang CS")).to_be_visible()
+            expect(dlg.get_by_role("button", name="Kirim")).to_have_count(0)
+            dlg.get_by_role("button", name="Gunakan draft").click()
+            expect(page.get_by_placeholder("Ketik pesan")).to_have_value("Terima kasih, Kak. Kami bantu cek dulu ya.")
+            page.get_by_placeholder("Ketik pesan").fill("")
             page.get_by_role("radio", name="AI").click()
             expect(page.get_by_role("radio", name="AI")).to_be_checked()
             # AI tidak tahu jawabannya: tidak ada tombol Kirim.
@@ -458,12 +491,35 @@ def main() -> int:
             dlg.get_by_role("button", name="Tutup").click()
             page.get_by_role("button", name="Balas dengan AI").click()
             expect(dlg.get_by_text("Iya kak, boleh")).to_be_visible()
-            dlg.get_by_role("button", name="Batal").click()
+            dlg.get_by_role("button", name="Tutup").click()
             expect(page.get_by_text("paling butuh bantuan")).to_have_count(0)
             page.get_by_role("button", name="Balas dengan AI").click()
+            dlg.get_by_role("button", name="Generate ulang").click()
+            expect(dlg.get_by_role("button", name="Generate ulang")).to_be_enabled()
+            expect(dlg.get_by_label("Isi balasan")).not_to_be_editable()
+            dlg.get_by_role("button", name="Edit draft").click()
+            dlg.get_by_label("Isi balasan").fill("Teks yang diubah CS")
             dlg.get_by_role("button", name="Kirim").click()
-            expect(page.get_by_text("paling butuh bantuan")).to_have_count(1)
+            expect(page.locator("section").get_by_text("Teks yang diubah CS")).not_to_have_count(0)
             expect(page.get_by_role("button", name="Balas dengan AI")).to_have_count(0)
+            # Formulir otomatis: draft tetap ada, dengan keterangannya.
+            page.locator("[data-chat]").filter(has_text="Bimbel Mitra Prestasi").click()
+            page.get_by_role("radio", name="AI").click()
+            expect(page.get_by_role("radio", name="AI")).to_be_checked()
+            page.get_by_role("button", name="Balas dengan AI").click()
+            expect(dlg.get_by_text("Formulir pendaftaran otomatis.")).to_be_visible()
+            expect(dlg.get_by_label("Isi balasan")).to_have_value(re.compile("paling butuh bantuan"))
+            dlg.get_by_role("button", name="Tutup").click()
+            # Teks dengan lampiran: status yang akurat, bukan "AI tidak bisa menjawab".
+            page.locator("[data-chat]").filter(has_text="Akademi Musik Nada").click()
+            page.get_by_role("radio", name="AI").click()
+            expect(page.get_by_role("radio", name="AI")).to_be_checked()
+            page.get_by_role("button", name="Balas dengan AI").click()
+            expect(dlg.get_by_text("Lampiran membutuhkan pemeriksaan CS sebelum pesan dikirim.")).to_be_visible()
+            expect(dlg.get_by_text("AI tidak membuka lampirannya (gambar)")).to_be_visible()
+            for b in ("Salin draft", "Edit draft", "Gunakan draft", "Generate ulang", "Tutup"):
+                expect(dlg.get_by_role("button", name=b)).to_be_visible()
+            dlg.get_by_role("button", name="Tutup").click()
 
         check("chat: balas dengan AI, pratinjau, alasan ditolak", answer_now)
 

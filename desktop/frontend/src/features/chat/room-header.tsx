@@ -21,6 +21,7 @@ export function RoomHeader({
   onDelete,
   unanswered,
   onAnswered,
+  onUseDraft,
 }: {
   chat: InboxChat;
   lead: Lead | null;
@@ -36,6 +37,8 @@ export function RoomHeader({
   unanswered: string;
   /** Balasan AI sedang dikirim: muat ulang isi chat. */
   onAnswered: () => void;
+  /** Pakai draft AI: taruh di kotak ketik. */
+  onUseDraft: (text: string) => void;
 }) {
   const leadId = lead?.id ?? chat.lead_id;
   return (
@@ -89,6 +92,7 @@ export function RoomHeader({
               target={{ server: chat.server, session: chat.session, lead_id: leadId }}
               name={displayName(chat)}
               onSent={onAnswered}
+              onUse={onUseDraft}
             />
           )}
         </div>

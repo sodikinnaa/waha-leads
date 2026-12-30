@@ -415,6 +415,18 @@ func (a *App) DeleteLeads(ids []int64) (any, error) {
 	return out, a.call(http.MethodPost, "/api/leads/delete", map[string]any{"lead_ids": ids}, &out)
 }
 
+// DeleteLeadsByFilter: hapus leads menurut filter; code kosong = pratinjau.
+func (a *App) DeleteLeadsByFilter(filter map[string]any, code string) (any, error) {
+	body := map[string]any{"confirm_code": code}
+	for k, v := range filter {
+		if k != "confirm_code" {
+			body[k] = v
+		}
+	}
+	var out any
+	return out, a.call(http.MethodPost, "/api/leads/delete-filter", body, &out)
+}
+
 // DeleteChat: hapus chat dari dashboard (WhatsApp di HP tidak berubah).
 func (a *App) DeleteChat(server, session, chat string) error {
 	return a.call(http.MethodDelete, "/api/inbox/chats?server="+url.QueryEscape(server)+"&session="+url.QueryEscape(session)+

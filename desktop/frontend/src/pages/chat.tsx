@@ -134,6 +134,7 @@ export function ChatPage({ onGoAccounts }: { onGoAccounts: () => void }) {
               onReload={() => void room.load(sel)}
               unanswered={last && !last.from_me ? last.id : ""}
               onAnswered={() => void room.load(sel, true)}
+              onUseDraft={out.setDraft}
               onDelete={() => setDeleting(sel)}
             />
             <MessageList key={room.key} messages={room.messages} source={sel} contact={displayName(sel)} group={group} loading={room.loading} error={room.error} stick={room.stick} />

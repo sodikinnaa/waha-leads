@@ -70,7 +70,7 @@ func TestBalasSekarang(t *testing.T) {
 	var wg sync.WaitGroup
 	ref := app.HandlerRef{LeadID: re.lead.ID}
 	for _, code := range []string{p.ConfirmCode, p.ConfirmCode, p2.ConfirmCode} {
-		wg.Go(func() { re.app.AnswerLead(context.Background(), ref, code) })
+		wg.Go(func() { re.app.AnswerLead(context.Background(), ref, code, "") })
 	}
 	for range 3 { // pekerja lain ikut berputar
 		wg.Go(func() { re.app.AutoReplyTick(context.Background()) })
@@ -146,24 +146,32 @@ func TestBalasSekarangDitolak(t *testing.T) {
 	for name, c := range map[string]struct {
 		change func(t *testing.T, re *replyEnv)
 		want   string
+		// draft: "" = ditolak. "manual" = draft ditulis, hanya orang yang boleh
+		// mengirim. "tunggu" = draft ditulis, belum bisa dikirim siapa pun.
+		draft string
 	}{
-		"STOP":        {func(t *testing.T, re *replyEnv) { re.in(t, "S", "STOP") }, "tidak dihubungi"},
-		"dipegang CS": {func(t *testing.T, re *replyEnv) { re.assign(t, "cs") }, "Pilih AI dulu"},
-		"CS membalas": {func(t *testing.T, re *replyEnv) { re.out(t, "CS", "saya bantu") }, "Pilih AI dulu"},
-		"dimatikan":   {func(t *testing.T, re *replyEnv) { re.put(t, 200, map[string]any{"enabled": false}) }, "dimatikan"},
+		"STOP":        {func(t *testing.T, re *replyEnv) { re.in(t, "S", "STOP") }, "tidak dihubungi", ""},
+		"dipegang CS": {func(t *testing.T, re *replyEnv) { re.assign(t, "cs") }, "dipegang CS", "manual"},
+		"CS membalas": {func(t *testing.T, re *replyEnv) { re.out(t, "CS", "saya bantu") }, "belum dijawab", ""},
+		"dimatikan":   {func(t *testing.T, re *replyEnv) { re.put(t, 200, map[string]any{"enabled": false}) }, "dimatikan", ""},
 		"nomor mati": {func(t *testing.T, re *replyEnv) {
 			re.put(t, 200, map[string]any{"number": re.number(map[string]any{"enabled": false})})
-		}, "nomor ini mati"},
+		}, "nomor ini mati", ""},
 		"mode testing": {func(t *testing.T, re *replyEnv) {
 			re.put(t, 200, map[string]any{"confirm_auto": true, "test_mode": true, "test_phones": []string{"6285555555555"}})
-		}, "testing"},
-		"terlalu lama":    {func(t *testing.T, re *replyEnv) { re.now = re.now.Add(8 * 24 * time.Hour) }, "7 hari"},
-		"sedang diproses": {func(t *testing.T, re *replyEnv) { re.in(t, "N", "halo?") }, "sedang menyiapkan"},
+		}, "testing", ""},
+		"terlalu lama":    {func(t *testing.T, re *replyEnv) { re.now = re.now.Add(8 * 24 * time.Hour) }, "7 hari", ""},
+		"sedang diproses": {func(t *testing.T, re *replyEnv) { re.in(t, "N", "halo?") }, "sedang menyiapkan", ""},
 		"nomor lepas": {func(t *testing.T, re *replyEnv) {
 			if _, err := re.app.SetWebhook(context.Background(), "vps1", "nomor1", false); err != nil {
 				t.Fatal(err)
 			}
-		}, "tidak tersambung"},
+		}, "tidak tersambung", "tunggu"},
+		"CS lalu pelanggan": {func(t *testing.T, re *replyEnv) {
+			re.out(t, "CS", "saya bantu")
+			re.now = re.now.Add(time.Minute)
+			re.in(t, "N", "jadi berapa kak?")
+		}, "dipegang CS", "manual"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			// Berlaku sebelum pratinjau dan di antara pratinjau dan persetujuan.
@@ -174,8 +182,13 @@ func TestBalasSekarangDitolak(t *testing.T) {
 			}
 			re.now = re.now.Add(time.Minute)
 			c.change(t, re)
-			if _, e := re.answer(""); !strings.Contains(e, c.want) {
+			p2, e := re.answer("")
+			if c.draft == "" && !strings.Contains(e, c.want) {
 				t.Errorf("pratinjau: %q", e)
+			}
+			if c.draft != "" && (e != "" || p2.Reply == "" || p2.ConfirmCode != "" || !p2.CanDraft || p2.CanAutoSend || !p2.NeedsReview ||
+				p2.CanManualSend != (c.draft == "manual") || !strings.Contains(p2.BlockerReason, c.want) || p2.BlockerSource != app.BlockBackend) {
+				t.Errorf("draft: %q %+v", e, p2)
 			}
 			if _, e := re.answer(p.ConfirmCode); e == "" {
 				t.Error("persetujuan lama harus ditolak")
@@ -193,8 +206,8 @@ func TestBalasSekarangDitolak(t *testing.T) {
 		re.in(t, "B", "ada les?")
 		re.assign(t, "ai")
 		re.put(t, 200, map[string]any{"max_per_hour": 1, "max_per_day": 1})
-		if _, e := re.answer(""); !strings.Contains(e, "batas balasan") {
-			t.Errorf("%q", e)
+		if p, e := re.answer(""); e != "" || p.Reply == "" || p.ConfirmCode != "" || p.CanAutoSend || !strings.Contains(p.BlockerReason, "Batas balasan") {
+			t.Errorf("%q %+v", e, p)
 		}
 	})
 	t.Run("AI habis jatah", func(t *testing.T) {
@@ -224,7 +237,7 @@ func TestBalasSekarangDitolak(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := re.app.AnswerLead(context.Background(), app.HandlerRef{LeadID: l.ID}, ""); err == nil || !strings.Contains(err.Error(), "Bukan leads") {
+		if _, err := re.app.AnswerLead(context.Background(), app.HandlerRef{LeadID: l.ID}, "", ""); err == nil || !strings.Contains(err.Error(), "Bukan leads") {
 			t.Errorf("%v", err)
 		}
 	})

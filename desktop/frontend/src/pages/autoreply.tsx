@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { draftStatus, ReplyDraft } from "@/components/reply-draft";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { Input, Label, NativeSelect, Textarea } from "@/components/ui/input";
@@ -384,27 +385,18 @@ export function AutoReplyPage({ onGo }: { onGo: (page: "ai" | "personas") => voi
       </Dialog>
       <Dialog open={!!retry} onOpenChange={(o) => !o && setRetry(null)}>
         {retry && (
-          <DialogContent className="w-[520px]" title={`Coba lagi untuk ${who(retry.reply)}`} description={retry.preview.confirm_code ? "AI sudah menulis ulang. Belum dikirim." : "AI tetap tidak bisa menjawab. Balas lewat Chat."}>
-            <p className="mb-2 max-h-32 overflow-y-auto border-l-2 border-line-strong pl-2 break-words whitespace-pre-wrap text-ink-2">{retry.reply.incoming}</p>
-            {retry.preview.reply && <p className="break-words whitespace-pre-wrap">{retry.preview.reply}</p>}
-            {!retry.preview.confirm_code && <p className="text-warn">{retry.preview.error || retry.preview.result}</p>}
-            <div className="mt-3 flex justify-end gap-2">
-              <DialogClose asChild>
-                <Button>{retry.preview.confirm_code ? "Batal" : "Tutup"}</Button>
-              </DialogClose>
-              {retry.preview.confirm_code && (
-                <Button
-                  variant="primary"
-                  onClick={() => {
-                    const { reply, preview } = retry;
-                    setRetry(null);
-                    void act(() => api.RetryAutoReply(reply.id, preview.confirm_code!).then(() => undefined));
-                  }}
-                >
-                  Kirim
-                </Button>
-              )}
-            </div>
+          <DialogContent className="w-[660px]" title={`Coba lagi untuk ${who(retry.reply)}`} description={draftStatus(retry.preview)}>
+            <ReplyDraft
+              incoming={retry.reply.incoming}
+              preview={retry.preview}
+              busy={busy}
+              onRegenerate={() => void tryAgain(retry.reply)}
+              onSend={(text) => {
+                const { reply, preview } = retry;
+                setRetry(null);
+                void act(() => api.RetryAutoReply(reply.id, preview.confirm_code!, text).then(() => undefined));
+              }}
+            />
           </DialogContent>
         )}
       </Dialog>

@@ -60,6 +60,28 @@ export interface Lead {
   wa_checked_at?: number;
 }
 
+/** Filter hapus massal; sama dengan filter halaman Leads. */
+export interface LeadDeleteFilter {
+  status: string;
+  wa_check: string;
+  label: string;
+  q: string;
+  server: string;
+  session: string;
+  has_draft?: boolean;
+}
+
+export interface LeadDeleteResult {
+  dihapus: boolean;
+  jumlah: number;
+  lead_ids: number[];
+  /** Cocok dengan filter tapi tidak pernah ikut dihapus: alasan → jumlah. */
+  dilindungi?: Record<string, number>;
+  sisa?: number;
+  dilewati?: number[];
+  confirm_code?: string;
+}
+
 /** Calon leads yang boleh diberi pesan auto kirim. */
 export const queueable = (l: Lead) => l.status === "belum_dichat" && !l.last_outbound_at && !l.last_inbound_at;
 
@@ -823,7 +845,34 @@ export interface RetryPreview {
   result: string;
   error?: string;
   confirm_code?: string;
+  /** Jenis pesannya menurut AI, mis. "automated_menu". */
+  classification?: string;
+  classification_reason?: string;
+  can_generate_draft?: boolean;
+  can_auto_send?: boolean;
+  requires_human_review?: boolean;
+  /** Orang boleh mengirimnya, lewat tombol Kirim atau kotak ketik. */
+  can_manual_send?: boolean;
+  /** Kenapa tidak dikirim otomatis, dan sumbernya. */
+  blocker_reason?: string;
+  blocker_source?: "persona" | "system_prompt" | "classifier" | "output_validation" | "backend";
+  /** Jenis lampiran di pesan yang dijawab; AI tidak membukanya. */
+  attachments?: string[];
+  /** Hal di draft yang harus dicek sebelum dikirim. */
+  warning?: string;
 }
+
+/** Jenis pesan selain tulisan orang, untuk keterangan di draft. */
+export const MESSAGE_CLASSES: Record<string, string> = {
+  automated_greeting: "Sapaan otomatis",
+  automated_registration_form: "Formulir pendaftaran otomatis",
+  automated_menu: "Menu chatbot",
+  automated_away_message: "Pesan di luar jam kerja",
+  business_redirect: "Pengalihan ke kontak lain",
+  mixed_conversation: "Pesan otomatis, lalu pesan orang",
+  opt_out: "Minta berhenti dihubungi",
+  unknown: "Jenis pesan tidak pasti",
+};
 
 export interface ChatReplyState {
   /** Nomor ini memakai auto balas dan kontaknya termasuk yang dibalas. */
@@ -942,9 +991,10 @@ export interface Api {
   DiscardReply(id: number): Promise<void>;
   /** before 0 = terbaru; selain itu id terakhir dari halaman sebelumnya. */
   /** Tanpa kode: AI menulis ulang, belum dikirim. Dengan kode: teks itu dikirim. */
-  RetryAutoReply(id: number, code: string): Promise<RetryPreview>;
+  /** text: isi yang diubah CS; kosong = teks AI. */
+  RetryAutoReply(id: number, code: string, text?: string): Promise<RetryPreview>;
   /** AI menjawab semua pesan leads yang belum dijawab; langkahnya sama dengan RetryAutoReply. */
-  AnswerWithAI(target: HandlerRef, code: string): Promise<RetryPreview>;
+  AnswerWithAI(target: HandlerRef, code: string, text?: string): Promise<RetryPreview>;
   AutoReplyHistory(before: number): Promise<{ entries: AutoReply[] }>;
   /** Simulasi; tidak mengirim dan tidak menyimpan. */
   TestAutoReply(input: { message: string; server: string; session: string; persona_id: number }): Promise<ReplyTest>;
@@ -955,8 +1005,10 @@ export interface Api {
   ApplyDrafts(input: DraftInput): Promise<{ updated: number }>;
   /** Calon leads yang cocok dengan filter, untuk ditinjau sebelum diisi pesan. */
   Candidates(filter: CandidateFilter): Promise<Lead[]>;
-  /** Pindahkan banyak leads ke satu nomor WA; server & session kosong melepaskan. */
   DeleteLeads(ids: number[]): Promise<{ deleted: number }>;
+  /** code "" = pratinjau, belum menghapus apa pun. */
+  DeleteLeadsByFilter(filter: LeadDeleteFilter, code: string): Promise<LeadDeleteResult>;
+  /** Pindahkan banyak leads ke satu nomor WA; server & session kosong melepaskan. */
   AssignLeads(input: { lead_ids: number[]; server: string; session: string }): Promise<{ updated: number }>;
   /** day "" = hari ini WIB; days = panjang tren (default 14);
    *  session "" = semua nomor WA. */

@@ -40,7 +40,7 @@ func auditTools(a *app.App, actor string, tools func(name string) *server.Server
 				}
 			}
 			detail := ""
-			if name == "send_message" || name == "retry_auto_reply" || name == "save_persona" || name == "delete_session" || strings.HasPrefix(name, "configure_") || strings.HasPrefix(name, "toggle_") {
+			if name == "send_message" || name == "retry_auto_reply" || name == "save_persona" || name == "delete_session" || name == "delete_leads" || strings.HasPrefix(name, "configure_") || strings.HasPrefix(name, "toggle_") {
 				detail = "pratinjau"
 				if req.GetBool("dry_run", false) {
 					detail = "simulasi"

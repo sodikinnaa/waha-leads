@@ -232,6 +232,8 @@ type Message struct {
 	Media *MediaInfo `json:"media"`
 	// ReplyTo: pesan yang dikutip pesan ini.
 	ReplyTo *ReplyTo `json:"replyTo"`
+	// Data: jenis lampiran dari pesan mentah; lihat Attachment.
+	Data rawKind `json:"_data"`
 }
 
 // ReplyTo: kutipan. ID di NOWEB hanya bagian uniknya, tanpa chatId.

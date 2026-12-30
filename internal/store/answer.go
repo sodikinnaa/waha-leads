@@ -30,7 +30,7 @@ func (s *Store) Unanswered(ctx context.Context, server, session string, l *Lead)
 }
 
 func unanswered(ctx context.Context, q querier, server, session string, l *Lead) (*Unanswered, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id, chat_id, body, ts FROM messages WHERE lead_id = @lead AND server = @server AND session = @session AND from_me = 0
+	rows, err := q.QueryContext(ctx, `SELECT id, chat_id, body, ts, media FROM messages WHERE lead_id = @lead AND server = @server AND session = @session AND from_me = 0
 		AND ts >= COALESCE((SELECT MAX(ts) FROM messages WHERE lead_id = @lead AND server = @server AND session = @session AND from_me = 1), 0) ORDER BY ts DESC, rowid DESC LIMIT 30`,
 		sql.Named("lead", l.ID), sql.Named("server", server), sql.Named("session", session))
 	if err != nil {
@@ -39,15 +39,13 @@ func unanswered(ctx context.Context, q querier, server, session string, l *Lead)
 	out := &Unanswered{}
 	for rows.Next() {
 		m := Incoming{Server: server, Session: session, Contact: l.Phone, LeadID: l.ID}
-		var id string
-		if err := rows.Scan(&id, &m.ChatID, &m.Body, &m.TS); err != nil {
+		var id, media string
+		if err := rows.Scan(&id, &m.ChatID, &m.Body, &m.TS, &media); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		m.WahaID = strings.TrimPrefix(id, server+"|"+session+"|")
-		if m.Body = strings.TrimSpace(m.Body); m.Body == "" {
-			m.Body = "(lampiran)"
-		}
+		m.Body = IncomingText(m.Body, media)
 		out.Messages = append([]Incoming{m}, out.Messages...)
 	}
 	rows.Close() // satu koneksi: tutup sebelum bertanya lagi

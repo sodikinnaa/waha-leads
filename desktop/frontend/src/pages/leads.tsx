@@ -2,6 +2,7 @@ import { Bot, Headset, Search, Trash2, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { DELETE_LEADS_INFO, DeleteDialog } from "@/components/delete-dialog";
 import { useAssign, useHandlers } from "@/components/handler";
+import { DeleteByFilter } from "@/components/delete-filter";
 import { LeadPanel } from "@/components/lead-panel";
 import { LeadsTable } from "@/components/leads-table";
 import { Button } from "@/components/ui/button";
@@ -95,6 +96,16 @@ export function LeadsPage() {
     }
   }
 
+  const filterSummary = [
+    STATUSES.find((s) => s.value === status)?.label,
+    waCheck && WA_CHECKS.find((c) => c.value === waCheck)?.label,
+    label && (label === "-" ? "belum berlabel" : `label ${label}`),
+    hasDraft && DRAFT_FILTERS.find((d) => d.value === hasDraft)?.label,
+    acc.session && (acc.session === "-" ? "belum dipegang nomor" : accountLabel(accounts, acc.server, acc.session)),
+    q.trim() && `"${q.trim()}"`,
+  ]
+    .filter(Boolean)
+    .join(", ");
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
 
   async function importCSV() {
@@ -168,6 +179,18 @@ export function LeadsPage() {
               </button>
             );
           })}
+          <div className="my-auto ml-auto">
+            <DeleteByFilter
+              filter={{ status, wa_check: waCheck, label, q: q.trim(), server: acc.server, session: acc.session, has_draft: hasDraft ? hasDraft === "true" : undefined }}
+              summary={filterSummary}
+              disabled={!filterSummary}
+              onDone={(r) => {
+                if (selected && r.lead_ids.includes(selected)) setSelected(undefined);
+                done(`${r.jumlah} leads dihapus.` + (r.dilewati?.length ? ` ${r.dilewati.length} dilewati karena berubah sejak ditampilkan.` : ""));
+                reloadLabels();
+              }}
+            />
+          </div>
         </nav>
 
         {imported && (

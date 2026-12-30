@@ -114,11 +114,12 @@ func registerAutoReply(mux *http.ServeMux, a *app.App, adminOnly func(http.Handl
 		}
 		var in struct {
 			Code string `json:"confirm_code"`
+			Text string `json:"text"`
 		}
 		if r.ContentLength != 0 && !decode(w, r, &in) {
 			return
 		}
-		out, err := a.RetryReply(r.Context(), id, in.Code)
+		out, err := a.RetryReply(r.Context(), id, in.Code, in.Text)
 		reply(w, out, err)
 	}))
 	// Balas dengan AI: jawab semua pesan leads yang belum dijawab, dua langkah yang sama.
@@ -126,11 +127,12 @@ func registerAutoReply(mux *http.ServeMux, a *app.App, adminOnly func(http.Handl
 		var in struct {
 			app.HandlerRef
 			Code string `json:"confirm_code"`
+			Text string `json:"text"`
 		}
 		if !decode(w, r, &in) {
 			return
 		}
-		out, err := a.AnswerLead(r.Context(), in.HandlerRef, in.Code)
+		out, err := a.AnswerLead(r.Context(), in.HandlerRef, in.Code, in.Text)
 		reply(w, out, err)
 	}))
 	draft := func(act func(r *http.Request, id int64, body string) error) http.Handler {

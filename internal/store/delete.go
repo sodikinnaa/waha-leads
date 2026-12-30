@@ -112,6 +112,14 @@ func (s *Store) DeleteLeads(ctx context.Context, ids []int64) (int, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
+	n, err := deleteLeads(ctx, tx, ids)
+	if err != nil {
+		return 0, err
+	}
+	return n, tx.Commit()
+}
+
+func deleteLeads(ctx context.Context, tx *sql.Tx, ids []int64) (int, error) {
 	n := 0
 	for _, id := range ids {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE lead_id = ?`, id); err != nil {
@@ -135,5 +143,5 @@ func (s *Store) DeleteLeads(ctx context.Context, ids []int64) (int, error) {
 		}
 		n += int(c)
 	}
-	return n, tx.Commit()
+	return n, nil
 }

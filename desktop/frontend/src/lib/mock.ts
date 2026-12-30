@@ -28,7 +28,7 @@ const plan: [Status, number, number, number][] = [
   ["belum_dichat", 99, 0, 0], ["membalas", 0, 4, 5], ["deal", 99, 120, 118], ["tidak_minat", 99, 200, 210],
   ["sudah_dichat", 2, 0, 30], ["belum_dichat", 99, 0, 0], ["minat", 3, 70, 69], ["belum_dichat", 99, 0, 0],
   ["sudah_dichat", -3, 0, 100], ["belum_dichat", 99, 0, 0], ["membalas", 1, 10, 12], ["belum_dichat", 99, 0, 0],
-  ["sudah_dichat", 99, 0, 8], ["belum_dichat", 99, 0, 0], ["minat", -4, 150, 140], ["belum_dichat", 99, 0, 0],
+  ["sudah_dichat", 99, 0, 8], ["belum_dichat", 99, 0, 0], ["minat", -4, 140, 150], ["belum_dichat", 99, 0, 0],
   ["sudah_dichat", 5, 0, 48], ["belum_dichat", 99, 0, 0], ["membalas", 99, 2, 3], ["belum_dichat", 99, 0, 0],
 ];
 
@@ -47,7 +47,7 @@ let leads: Lead[] = names.map((name, i) => {
     last_inbound_at: inH ? now - inH * H : 0,
     last_outbound_at: outH ? now - outH * H : 0,
     wa_server: inH || outH ? "vps1" : "",
-    wa_session: inH || outH ? (i % 3 === 2 ? "nomor2" : "nomor1") : "",
+    wa_session: inH || outH ? (i % 3 === 2 && i !== 14 ? "nomor2" : "nomor1") : "",
     wa_check: inH || outH ? "ok" : i % 7 === 3 ? "invalid" : i % 2 ? "ok" : "",
     // Sebagian calon leads sudah dipasangi pesan, sebagian belum, supaya
     // filter "Belum ada pesan" ada bedanya di mode contoh.
@@ -359,6 +359,10 @@ function mockRoom(session: string, chat: string): InboxMessage[] {
       list.push({ id: `i${lead.id}`, from_me: false, ts: lead.last_inbound_at, has_media: false, body: "Iya kak, boleh. Ada apa ya?" });
     list.sort((a, b) => a.ts - b.ts);
     const [ours, theirs] = [list.find((m) => m.from_me), list.find((m) => !m.from_me)];
+    // Contoh pesan mesin dan pesan berlampiran untuk "Balas dengan AI".
+    if (theirs && lead.name === "Bimbel Mitra Prestasi")
+      theirs.body = "Terima kasih sudah menghubungi kami. Untuk pendaftaran silakan isi:\nNama:\nKelas:\nAsal sekolah:\nNo. HP orang tua:";
+    if (theirs && lead.name === "Akademi Musik Nada") Object.assign(theirs, { body: "udah pake system barcode", has_media: true, media_type: "image/svg+xml" });
     if (ours && theirs && lead.name === "Kursus Akuntansi Teliti") {
       theirs.quote = { body: ours.body, from: "me" };
       list.push({ id: `a${lead.id}`, from_me: true, ts: theirs.ts + 25, has_media: false, body: "Terima kasih, Kak. Untuk jenjang apa ya?", quote: { body: theirs.body, from: "contact" } });
@@ -804,19 +808,34 @@ export const mockApi: Api = {
     replies = replies.map((r) => (r.id === id ? { ...r, status: "sent", manual: true, handled: false, reason: "", error: undefined, body: "Halo, alamat kami di Jl. Contoh 1. Mau dibantu daftar?", sent_at: now } : r));
     return { reply_id: id, queued: true, result: "disetujui" };
   },
-  AnswerWithAI: async (target, code) => {
+  AnswerWithAI: async (target, code, text) => {
     const l = leads.find((x) => x.id === target.lead_id)!;
     const session = target.session || l.wa_session;
     const h = mockHandler({ ...target, session });
     await wait(null, 300);
-    if (h.handler !== "ai") throw h.can_assign ? "chat ini sedang dipegang CS. Pilih AI dulu, lalu coba lagi" : h.reason!;
+    if (h.handler !== "ai" && !h.can_assign) throw h.reason!;
     const room = mockRoom(session, l.phone + "@c.us");
     const last = room[room.length - 1];
     if (last.from_me) throw "tidak ada pesan pelanggan yang belum dijawab";
+    if (h.handler !== "ai")
+      return {
+        reply_id: 0, queued: false, incoming: last.body, reply: "Terima kasih, Kak. Kami bantu cek dulu ya.", result: "siap",
+        can_generate_draft: true, can_auto_send: false, requires_human_review: true, can_manual_send: true,
+        blocker_reason: "Chat ini sedang dipegang CS. Pakai draftnya di kotak ketik, atau pilih AI dulu.", blocker_source: "backend",
+      };
     // Contoh AI yang tidak tahu jawabannya: selalu untuk harga, sekali untuk English Corner.
     if (last.body.includes("harga") || (l.name.startsWith("English Corner") && !answerTried.has(l.id) && answerTried.add(l.id))) return { reply_id: 0, queued: false, incoming: last.body, reply: "", result: "AI tidak tahu jawabannya." };
-    const reply = "Terima kasih sudah membalas, Kak. Boleh tahu, saat ini paling butuh bantuan di bagian apa?";
-    if (!code) return { reply_id: 0, queued: false, incoming: last.body, reply, result: "siap", confirm_code: "contoh" };
+    const photo = l.name === "Akademi Musik Nada";
+    const reply = text || (photo ? "Wah, sudah pakai sistem barcode ya, Kak. Selama ini dipakai untuk absensi siswa saja, atau sekalian rekap honor tutor?" : "") || "Terima kasih sudah membalas, Kak. Boleh tahu, saat ini paling butuh bantuan di bagian apa?";
+    // Contoh pesan mesin: draft tetap dibuat, dengan keterangannya.
+    const form = l.name === "Bimbel Mitra Prestasi";
+    if (!code)
+      return {
+        reply_id: 0, queued: false, incoming: last.body, reply, result: "siap", confirm_code: "contoh",
+        can_generate_draft: true, can_auto_send: false, requires_human_review: true, can_manual_send: true, blocker_reason: "Mode nomor ini Tinjau dulu.", blocker_source: "backend",
+        ...(form && { classification: "automated_registration_form", classification_reason: "Meminta data pendaftaran diisi, tidak menanggapi pesan kami.", blocker_reason: "Terdeteksi formulir pendaftaran otomatis; tidak dibalas otomatis supaya tidak saling membalas dengan bot.", blocker_source: "classifier" as const }),
+        ...(photo && { incoming: last.body + "\n(lampiran: gambar)", attachments: ["gambar"], blocker_reason: "Isi lampiran (gambar) perlu dilihat CS.", blocker_source: "system_prompt" as const }),
+      };
     room.push({ id: `ai${l.id}-${room.length}`, from_me: true, body: reply, ts: Math.floor(Date.now() / 1000), has_media: false, quote: { body: last.body, from: "contact" } });
     replies = replies.map((r) => (r.lead_id === l.id ? { ...r, handled: true } : r));
     return { reply_id: 99, queued: true, result: "disetujui" };
@@ -859,6 +878,21 @@ export const mockApi: Api = {
     return wait({ updated }, 400);
   },
   Candidates: async (f) => wait(leads.filter((l) => matchCandidate(l, f)), 250),
+  DeleteLeadsByFilter: async (f, code) => {
+    const hit = (await mockApi.Leads(f.status, f.q, f.server, f.session, f.wa_check, f.label, f.has_draft === undefined ? "" : String(f.has_draft))) ?? [];
+    const kept: Record<string, number> = {};
+    const ids = hit
+      .filter((l) => {
+        const why =
+          l.wa_check === "ok" ? "nomor_valid" : l.last_inbound_at || l.last_outbound_at ? "ada_percakapan" : l.wa_check !== "invalid" && f.wa_check !== "none" ? "nomor_belum_dicek" : "";
+        if (why) kept[why] = (kept[why] ?? 0) + 1;
+        return !why;
+      })
+      .map((l) => l.id)
+      .sort((a, b) => a - b);
+    if (code) leads = leads.filter((l) => !ids.includes(l.id));
+    return { dihapus: !!code, jumlah: ids.length, lead_ids: ids, dilindungi: kept, confirm_code: code || !ids.length ? undefined : "contoh" };
+  },
   DeleteLeads: (ids) => {
     const before = leads.length;
     leads = leads.filter((l) => !ids.includes(l.id));

@@ -321,7 +321,8 @@ func registerAutoReplyActions(s *server.MCPServer, a *app.App) {
 		mcp.WithDescription("Coba lagi satu balasan yang gagal, diserahkan ke CS, atau tidak dibalas (reply_id dari auto_reply_history atau auto_reply_status), dua langkah. "+
 			"Tanpa confirm_code: AI menulis ulang dan teksnya ditunjukkan, belum dikirim. Setelah pemilik setuju, panggil lagi dengan confirm_code: teks itu persis dikirim, sekali. "+
 			"Ditolak kalau hasil kirimnya tidak pasti, kontak sudah STOP, CS mengambil alih, ada pesan yang lebih baru, atau sudah lebih dari 12 jam. "+
-			"Dengan lead_id sebagai ganti reply_id: AI menjawab semua pesan leads itu yang belum dijawab, juga yang tidak pernah masuk antrean dan di luar jam aktif, sampai 7 hari ke belakang."+onlyOnRequest),
+			"Dengan lead_id sebagai ganti reply_id: AI menjawab semua pesan leads itu yang belum dijawab, juga yang tidak pernah masuk antrean dan di luar jam aktif, sampai 7 hari ke belakang. "+
+			"Draft tetap ditulis untuk sapaan otomatis, menu, dan formulir (lihat classification); can_auto_send, requires_human_review, blocker_reason, dan blocker_source menjelaskan kenapa auto balas tidak mengirimnya sendiri. Kalau ada draft tanpa confirm_code, AI sedang tidak boleh mengirim. AI tidak membuka lampiran (attachments); sampaikan itu, beserta warning, ke pemilik."+onlyOnRequest),
 		mcp.WithNumber("reply_id", mcp.Description("ID balasan. Isi salah satu: reply_id atau lead_id.")),
 		mcp.WithNumber("lead_id", mcp.Description("ID leads yang pesannya belum dijawab.")), code, mcp.WithDestructiveHintAnnotation(true),
 	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -338,9 +339,9 @@ func registerAutoReplyActions(s *server.MCPServer, a *app.App) {
 		}
 		var out *app.RetryPreview
 		if code := strings.TrimSpace(req.GetString("confirm_code", "")); lead > 0 {
-			out, err = a.AnswerLead(ctx, app.HandlerRef{LeadID: lead}, code)
+			out, err = a.AnswerLead(ctx, app.HandlerRef{LeadID: lead}, code, "")
 		} else {
-			out, err = a.RetryReply(ctx, int64(*id), code)
+			out, err = a.RetryReply(ctx, int64(*id), code, "")
 		}
 		if err != nil {
 			return errResult(err)
