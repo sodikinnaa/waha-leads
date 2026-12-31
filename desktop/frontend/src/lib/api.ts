@@ -1033,6 +1033,13 @@ export interface Api {
   InboxMessages(server: string, session: string, chat: string): Promise<InboxRoom>;
   /** URL isi media satu pesan (blob: atau data:); lepaskan dengan URL.revokeObjectURL. */
   InboxMedia(server: string, session: string, chat: string, id: string): Promise<{ url: string; type: string }>;
+  /** Formulir dan branding; dipakai lewat lib/forms.ts dan lib/brand.tsx, yang memberi tipe. */
+  Call(method: string, path: string, body?: unknown): Promise<unknown>;
+  Upload(path: string, fields: Record<string, string>, file: File): Promise<unknown>;
+  /** Unduh lalu simpan ke komputer. */
+  Download(path: string, name: string): Promise<void>;
+  /** Buka alamat di browser. */
+  Open(url: string): Promise<void>;
 }
 
 declare global {
@@ -1055,6 +1062,10 @@ function desktopApi(app: Api): Api {
     AddSavedFile(label: string, name: string, data: string): Promise<SavedFile>;
     FileData(id: string): Promise<{ mimetype: string; data: string }>;
     MediaData(server: string, session: string, chat: string, id: string): Promise<{ mimetype: string; data: string }>;
+    CallAPI(method: string, path: string, body: string): Promise<string>;
+    UploadAPI(path: string, fields: Record<string, string>, name: string, data: string): Promise<string>;
+    DownloadAPI(path: string, name: string): Promise<void>;
+    OpenURL(url: string): Promise<void>;
   };
   const base64 = async (file: File) => {
     const url = await new Promise<string>((resolve, reject) => {
@@ -1082,6 +1093,15 @@ function desktopApi(app: Api): Api {
       const f = await go.MediaData(server, session, chat, id);
       return { url: `data:${f.mimetype};base64,${f.data}`, type: f.mimetype };
     },
+    async Call(method, path, body) {
+      const raw = await go.CallAPI(method, path, body === undefined ? "" : JSON.stringify(body));
+      return raw ? JSON.parse(raw) : undefined;
+    },
+    async Upload(path, fields, file) {
+      return JSON.parse(await go.UploadAPI(path, fields, file.name, await base64(file)));
+    },
+    Download: (path, name) => go.DownloadAPI(path, name),
+    Open: (url) => go.OpenURL(url),
   };
 }
 

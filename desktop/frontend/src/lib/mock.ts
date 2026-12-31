@@ -3,6 +3,8 @@ import {
   type QuickReply, SavedFile, STATUSES, queueable, renderTemplate } from "./api";
 import type { OptOut, Handler, HandlerRef, AutoReply, ReplyConfig, ReplyNumber, ReplyPause, ReplyStatus, InsightConfig, InsightStatus, LeadInsight, AIPreset, AIProvider, FollowUpConfig, FollowUpDraft, FollowUpStatus, Persona, Account, Api, InboxChat, InboxMessage, AutoEvent, AutoSendConfig, AutoSendNumber, AutoSendStatus, Lead, LeadPatch, Message, NumberCheck, NumberPlan, RecapConfig, ServerInfo, Status, Template } from "./api";
 
+import { mockForms } from "./mock-forms";
+
 const now = Math.floor(Date.now() / 1000);
 const H = 3600;
 const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date());
@@ -969,6 +971,10 @@ export const mockApi: Api = {
         { kind: "admin" as const, url: "https://leads.contoh.id/mcp/admin", token: "contoh-token-admin-fedcba9876543210", connector_url: "https://leads.contoh.id/mcp/admin/k/contoh-token-admin-fedcba9876543210" },
       ],
     }),
+  Call: async (method, path, body) => wait(await mockForms(method, path, body)),
+  Upload: () => Promise.reject("Mode contoh: unggahan tidak tersedia."),
+  Download: () => Promise.reject("Mode contoh: unduhan tidak tersedia."),
+  Open: async (url) => void window.open(url, "_blank", "noopener"),
   InboxAccounts: () => wait(accounts.filter((a) => a.webhook === "on" && !a.error)),
   InboxChats: (server, session) => {
     if (session && !accounts.some((a) => a.session === session && a.webhook === "on"))

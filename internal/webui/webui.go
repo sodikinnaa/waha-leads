@@ -4,6 +4,7 @@
 package webui
 
 import (
+	"context"
 	"embed"
 	"io/fs"
 	"net/http"
@@ -18,7 +19,9 @@ var embedded embed.FS
 const Prefix = "/dashboard/"
 
 // Handler melayani Prefix: file statis kalau ada, selain itu index.html (SPA).
-func Handler() http.Handler {
+// render (boleh kosong) memasang branding ke index.html di setiap permintaan,
+// jadi perubahan langsung terlihat tanpa build ulang.
+func Handler(render ...func(ctx context.Context, index []byte) []byte) http.Handler {
 	dist, _ := fs.Sub(embedded, "dist")
 	index, err := fs.ReadFile(dist, "index.html")
 	files := http.FileServer(http.FS(dist))
@@ -53,6 +56,10 @@ func Handler() http.Handler {
 		}
 		h.Set("Content-Type", "text/html; charset=utf-8")
 		h.Set("Cache-Control", "no-cache")
-		w.Write(index)
+		page := index
+		for _, f := range render {
+			page = f(r.Context(), page)
+		}
+		w.Write(page)
 	})
 }

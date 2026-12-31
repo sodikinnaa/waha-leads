@@ -33,7 +33,7 @@ Satu proses melayani satu perusahaan. Satu objek `app.App` memegang satu `store.
 | 9 | Handover + approval | Approval draft ada, handover belum |
 | 10 | Tools MCP | 25 harian, 35 admin, 34 ChatGPT |
 | 11 | Multi-tenant, role, audit, kredensial | Kredensial terenkripsi. Satu login admin; tanpa role, tenant, dan audit log |
-| 12 | Opt-out, frekuensi, persetujuan | Opt-out per nomor permanen, jeda per nomor, konfirmasi dua langkah |
+| 12 | Opt-out, frekuensi, persetujuan | Opt-out per nomor sampai dibatalkan orang, jeda per nomor, konfirmasi dua langkah |
 
 ### Mekanisme lama yang wajib tetap jalan
 

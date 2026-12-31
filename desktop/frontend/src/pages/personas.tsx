@@ -9,7 +9,7 @@ import { cn, formatPhone } from "@/lib/utils";
 
 const EMPTY: Persona = { id: 0, name: "", instructions: "", facts: "" };
 
-/** Persona: cara AI berbicara di auto follow up, dengan contoh hasil. */
+/** Persona: cara AI berbicara di auto follow up dan auto balas, dengan contoh hasil. */
 export function PersonasPage() {
   const guard = useGuard();
   const [list, setList] = useState<Persona[] | null>(null);
@@ -80,7 +80,7 @@ export function PersonasPage() {
     <div className="flex h-full min-w-0 flex-col">
       <header className="flex items-center gap-3 border-b border-line px-4 pt-4 pb-3">
         <h1 className="text-xl font-semibold">Persona</h1>
-        <span className="text-ink-3">Cara AI berbicara saat follow up</span>
+        <span className="text-ink-3">Cara AI berbicara saat follow up dan auto balas</span>
         <Button className="ml-auto" variant="primary" onClick={() => pick(EMPTY)}>
           <Plus />
           Persona baru

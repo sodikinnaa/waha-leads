@@ -1,4 +1,5 @@
 import { HandlerSwitch } from "@/components/handler";
+import { LeadForms } from "@/components/forms/lead-forms";
 import { LeadInsightView } from "@/components/lead-insight";
 import { Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -248,6 +249,7 @@ export function LeadPanel({
           </div>
 
           <InsightSection key={l.id} id={l.id} />
+          <FormsSection key={"f" + l.id} id={l.id} />
 
           <div className="border-b border-line px-4 py-3">
             <Label htmlFor="note">Catatan</Label>
@@ -348,6 +350,21 @@ export function LeadPanel({
         }}
       />
     </aside>
+  );
+}
+
+/** Link personal dan jawaban formulir; dimuat saat dibuka. */
+function FormsSection({ id }: { id: number }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="border-b border-line px-4 py-3" onToggle={(e) => e.target === e.currentTarget && setOpen(e.currentTarget.open)}>
+      <summary className="cursor-pointer font-medium">Formulir</summary>
+      {open && (
+        <div className="mt-3">
+          <LeadForms id={id} />
+        </div>
+      )}
+    </details>
   );
 }
 

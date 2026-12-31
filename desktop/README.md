@@ -2,12 +2,7 @@
 
 Aplikasi desktop untuk mengelola leads dan nomor WhatsApp di backend waha-leads. Dibuat dengan [Wails v2](https://wails.io) (Go + React), komponen bergaya shadcn/ui, dan Tailwind.
 
-Halaman:
-
-- **Follow up hari ini**: leads yang jadwalnya hari ini atau sudah lewat, yang telat ditandai merah.
-- **Leads**: tab per status dengan jumlahnya, pencarian, impor CSV, dan panel detail (ubah status, atur jadwal follow up, tambah catatan, lihat riwayat chat).
-- **Server WAHA**: tambah, ubah alamat atau API key, dan hapus server WAHA. Koneksi dites sebelum disimpan; kalau WAHA belum menyala, bisa tetap disimpan tanpa tes.
-- **Nomor WhatsApp**: status tiap sesi di tiap server, tambah nomor dengan QR yang diperbarui otomatis, restart, matikan, dan logout dengan konfirmasi.
+Halamannya sama dengan dashboard web: leads, chat, follow up, formulir, auto kirim, auto balas, auto follow up, nomor dan server WhatsApp, penyedia AI, akses MCP, sampai pengaturan umum. Penjelasan tiap fitur ada di [user story](../docs/user-stories.md). Bedanya, pratinjau formulir dibuka di browser.
 
 Login pakai username dan password admin dari backend (`ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`). Token login hanya disimpan di memori aplikasi. Yang disimpan di disk hanya alamat server dan username terakhir.
 
@@ -54,6 +49,6 @@ pip install playwright && python -m playwright install chromium   # sekali saja
 python tests/ui_check.py
 ```
 
-## Warna brand
+## Brand
 
-Warna masih sementara (hijau tua `#0f5c4c` di atas kertas krem). Ganti di `frontend/src/index.css` bagian `@theme` dengan warna dan font brand Contoh Usaha.
+Nama, logo, dan warna diatur di menu Pengaturan umum, tanpa build ulang. Nilai bawaannya ada di `frontend/src/index.css` bagian `@theme`.

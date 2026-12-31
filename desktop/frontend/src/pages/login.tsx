@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { api, errorText, isMock, isWeb } from "@/lib/api";
+import { BrandMark, useBrand } from "@/lib/brand";
 
 export function LoginPage({ onLogin, notice }: { onLogin: () => void; notice?: string }) {
+  const { brand, reload } = useBrand();
   const [baseUrl, setBaseUrl] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -28,6 +30,7 @@ export function LoginPage({ onLogin, notice }: { onLogin: () => void; notice?: s
           try {
             await api.Login(baseUrl, username, password);
             setPassword("");
+            if (!isWeb) reload(); // desktop baru tahu servernya setelah login
             onLogin();
           } catch (err) {
             setError(errorText(err));
@@ -37,8 +40,9 @@ export function LoginPage({ onLogin, notice }: { onLogin: () => void; notice?: s
         }}
       >
         <div className="mb-6">
-          <div className="text-sm font-semibold tracking-[0.08em] text-accent uppercase">Contoh Usaha</div>
-          <h1 className="mt-1 text-xl font-semibold">Masuk ke admin leads</h1>
+          <BrandMark className="!max-h-14" />
+          <h1 className="mt-1 text-xl font-semibold">Masuk ke {brand.app_name}</h1>
+          {brand.tagline && <p className="mt-0.5 text-ink-2">{brand.tagline}</p>}
         </div>
         {notice && <p className="mb-4 rounded-md bg-warn-soft px-3 py-2 text-warn">{notice}</p>}
         <div className="space-y-3">
@@ -68,6 +72,13 @@ export function LoginPage({ onLogin, notice }: { onLogin: () => void; notice?: s
         <Button className="mt-5 w-full" variant="primary" type="submit" disabled={loading || !baseUrl || !username || !password}>
           {loading ? "Masuk…" : "Masuk"}
         </Button>
+        {(brand.footer_text || brand.copyright_text) && (
+          <p className="mt-6 text-center text-sm text-ink-3">
+            {brand.footer_text}
+            {brand.footer_text && brand.copyright_text && <br />}
+            {brand.copyright_text}
+          </p>
+        )}
         {isMock && <p className="mt-4 text-center text-sm text-ink-3">Mode contoh: data fiktif, password apa saja.</p>}
       </form>
     </div>

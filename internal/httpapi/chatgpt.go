@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,10 +20,11 @@ import (
 // Handler. Menyala secara bawaan; CHATGPT_ENABLED=false mematikannya. Pengaturan
 // yang salah hanya mematikan connector, bukan layanan lain.
 func NewChatGPT(ctx context.Context, a *app.App) *chatgpt.Module {
+	brand, _ := a.Branding(ctx)
 	return chatgpt.Setup(ctx, chatgpt.Options{
 		Getenv:    os.Getenv,
 		PublicURL: a.Cfg.PublicURL,
-		Title:     "WAHA Leads",
+		Title:     cmp.Or(brand.AppName, brand.BrandName, "WAHA Leads"), // dibaca saat server menyala
 		Permissions: []string{
 			"Membaca chat WhatsApp dan data leads di semua nomor yang tersambung.",
 			"Menambah dan mengubah data leads, serta menambah file siap kirim.",

@@ -61,7 +61,7 @@ bentrok dengan `/mcp/k/{token}`. Method diperiksa handler; method lain dijawab 4
    nama aplikasi, host tujuan, daftar izin, isian username + password, tombol **Izinkan** dan **Tolak**.
 4. Izinkan + password benar → grant dan kode dibuat → 303 ke `redirect_uri` dengan `code`, `state`, `iss`.
 5. ChatGPT menukar kode di `/token` → access token (1 jam) + refresh token (30 hari).
-6. Setiap panggilan MCP memeriksa token **dan** akun, lalu diteruskan ke server MCP ChatGPT (`mcptools.NewChatGPTServer`: tools harian + kelola nomor, tanpa `set_webhook` dan `stop_session`).
+6. Setiap panggilan MCP memeriksa token **dan** akun, lalu diteruskan ke server MCP ChatGPT (`mcptools.NewChatGPTServer`: tools harian, kelola nomor, AI, template, hapus leads, dan formulir; tanpa `set_webhook` dan `stop_session`).
 
 Login dan persetujuan digabung karena akunnya hanya satu. Tidak ada sesi login browser, jadi tidak ada sesi yang bisa
 dicuri, dan setiap sambungan baru selalu butuh password. Ini berbeda dari acuan PHP yang memakai sesi terpisah.

@@ -173,7 +173,7 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema + quickReplySchema + deletedChatSchema + followUpSchema + insightSchema + autoReplySchema + monitorSchema + sourceSchema + traceSchema); err != nil {
+	if _, err := db.Exec(schema + quickReplySchema + deletedChatSchema + followUpSchema + insightSchema + autoReplySchema + monitorSchema + sourceSchema + traceSchema + formSchema); err != nil {
 		return nil, fmt.Errorf("migrasi database: %w", err)
 	}
 	if err := migrateLeadAccount(db); err != nil {

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="{{.Brand.Language}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}{{if ne .Title .Brand.MetaTitle}} | {{.Brand.BrandName}}{{end}}</title>
+{{with .Description}}<meta name="description" content="{{.}}">{{end}}
+{{if .NoIndex}}<meta name="robots" content="noindex">{{end}}
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="{{.Brand.BrandName}}">
+<meta property="og:title" content="{{.Title}}">
+{{with .Description}}<meta property="og:description" content="{{.}}">{{end}}
+{{with .URL}}<meta property="og:url" content="{{.}}">{{end}}
+{{with .Image}}<meta property="og:image" content="{{.}}"><meta name="twitter:card" content="summary_large_image">{{end}}
+{{with .Brand.Favicon}}<link rel="icon" href="{{.}}">{{else}}<link rel="icon" href="/dashboard/icon.svg">{{end}}
+<link rel="stylesheet" href="/f/assets/form.css?v={{.Version}}">
+<style nonce="{{.Nonce}}">:root{--brand:{{.Brand.Primary}};--brand-2:{{.Brand.Secondary}};--tint:{{.Brand.PrimarySoft}}}</style>
+</head>
+<body>
+{{if .Preview}}<div class="preview">Pratinjau draft. Jawaban tidak dikirim.</div>{{end}}
+<header class="brand">
+{{if .Brand.Logo}}<picture>{{if ne .Brand.LogoDark .Brand.Logo}}<source srcset="{{.Brand.LogoDark}}" media="(prefers-color-scheme: dark)">{{end}}<img src="{{.Brand.Logo}}" alt="{{.Brand.BrandName}}"></picture>{{else}}<b>{{.Brand.BrandName}}</b>{{end}}
+</header>
+<main>
+{{if .Form}}
+<div id="head"><h1>{{.Title}}</h1>{{with .Lead}}<p class="lead">{{.}}</p>{{end}}</div>
+<div id="form"><noscript>Formulir ini butuh JavaScript. Nyalakan di pengaturan browser, atau buka di browser lain.</noscript></div>
+<script type="application/json" id="form-data">{{.Form}}</script>
+<script src="/f/assets/form.js?v={{.Version}}" defer></script>
+{{else}}
+<h1>{{.Title}}</h1>
+<div class="article">{{range .Paragraphs}}<p>{{.}}</p>{{end}}{{range .Links}}<p><a href="{{.Href}}">{{.Text}}</a></p>{{end}}</div>
+{{end}}
+</main>
+<footer>
+{{with .Brand.Footer}}<p>{{.}}</p>{{end}}
+{{with .Brand.Copyright}}<p>{{.}}</p>{{end}}
+<nav>
+{{with .Brand.PrivacyURL}}<a href="{{.}}">Kebijakan privasi</a>{{end}}
+{{with .Brand.TermsURL}}<a href="{{.}}">Ketentuan</a>{{end}}
+{{with .Brand.SupportWhatsApp}}<a href="https://wa.me/{{.}}">Bantuan WhatsApp</a>{{end}}
+{{with .Brand.SupportEmail}}<a href="mailto:{{.}}">{{.}}</a>{{end}}
+</nav>
+</footer>
+</body>
+</html>

@@ -3,6 +3,8 @@ import { api, isMock, isWeb } from "@/lib/api";
 import { hasWebSession, onWebSession } from "@/lib/web";
 import { isAccountsHash, leadFromHash } from "@/lib/chatlink";
 import { SessionContext } from "@/lib/session";
+import { BrandMark, useBrand } from "@/lib/brand";
+import { forms } from "@/lib/forms";
 import { cn } from "@/lib/utils";
 import { AccountsPage } from "@/pages/accounts";
 import { AutoSendPage } from "@/pages/autosend";
@@ -16,6 +18,8 @@ import { PersonasPage } from "@/pages/personas";
 import { AuditPage } from "@/pages/audit";
 import { InsightsPage } from "@/pages/insights";
 import { FilesPage } from "@/pages/files";
+import { FormsPage, type FormsView } from "@/pages/forms";
+import { SettingsPage } from "@/pages/settings";
 import { FollowupsPage } from "@/pages/followups";
 import { LeadsPage } from "@/pages/leads";
 import { LoginPage } from "@/pages/login";
@@ -25,7 +29,7 @@ import { ServersPage } from "@/pages/servers";
 import { StatsPage } from "@/pages/stats";
 import { TemplatesPage } from "@/pages/templates";
 
-type Page = "stats" | "optouts" | "chat" | "followups" | "leads" | "templates" | "files" | "autosend" | "autofollowup" | "autoreply" | "personas" | "ai" | "insights" | "audit" | "recap" | "accounts" | "servers" | "chatgpt" | "mcp";
+type Page = "stats" | "optouts" | "chat" | "followups" | "leads" | "templates" | "files" | "autosend" | "autofollowup" | "autoreply" | "personas" | "ai" | "insights" | "forms" | "settings" | "audit" | "recap" | "accounts" | "servers" | "chatgpt" | "mcp";
 
 export default function App() {
   // Web: tetap masuk setelah refresh dan di tab baru selama token tersimpan.
@@ -43,6 +47,11 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
   const [followCount, setFollowCount] = useState<number | null>(null);
+  const [formCount, setFormCount] = useState<number | null>(null);
+  const [formsView, setFormsView] = useState<FormsView>("list");
+  // Naik setiap menu Formulir diklik, supaya kembali ke daftar dari editor.
+  const [formsKey, setFormsKey] = useState(0);
+  const { brand } = useBrand();
   const [stopCount, setStopCount] = useState<number | null>(null);
   const [serverCount, setServerCount] = useState<number | null>(null);
 
@@ -81,6 +90,20 @@ export default function App() {
     return () => clearInterval(t);
   }, [authed]);
 
+  // Jawaban formulir yang ditandai perlu perhatian.
+  const refreshForms = useCallback(() => {
+    forms
+      .attention()
+      .then((r) => setFormCount(r.count))
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!authed) return;
+    refreshForms();
+    const t = setInterval(refreshForms, 60_000);
+    return () => clearInterval(t);
+  }, [authed, refreshForms]);
+
   // Setelah login: kalau belum ada server WAHA, langsung ke halaman Server.
   useEffect(() => {
     if (!authed) return;
@@ -111,6 +134,7 @@ export default function App() {
     { id: "followups", label: "Follow up hari ini", badge: followCount },
     { id: "leads", label: "Leads" },
     { id: "insights", label: "Intelijen leads" },
+    { id: "forms", label: "Formulir", badge: formCount },
     { id: "optouts", label: "Kontak STOP", badge: stopCount },
     { id: "templates", label: "Template pesan" },
     { id: "files", label: "File siap kirim" },
@@ -127,16 +151,20 @@ export default function App() {
       <div className="flex h-full">
         <aside className="flex w-[196px] shrink-0 flex-col border-r border-line px-2 py-4">
           <div className="px-2 pb-5">
-            <div className="text-sm font-semibold tracking-[0.08em] text-accent uppercase">Contoh Usaha</div>
-            <div className="text-ink-3">Admin leads</div>
+            <BrandMark />
+            <div className="mt-0.5 text-ink-3">{brand.app_name}</div>
           </div>
           <nav className="space-y-0.5 min-h-0 overflow-y-auto">
-            {[...nav, { id: "servers" as Page, label: "Server WAHA", badge: null }, { id: "ai" as Page, label: "Penyedia AI", badge: null }, { id: "chatgpt" as Page, label: "ChatGPT", badge: null }, { id: "mcp" as Page, label: "Akses MCP", badge: null }, { id: "audit" as Page, label: "Biaya AI & audit", badge: null }].map((n) => (
+            {[...nav, { id: "servers" as Page, label: "Server WAHA", badge: null }, { id: "ai" as Page, label: "Penyedia AI", badge: null }, { id: "chatgpt" as Page, label: "ChatGPT", badge: null }, { id: "mcp" as Page, label: "Akses MCP", badge: null }, { id: "audit" as Page, label: "Biaya AI & audit", badge: null }, { id: "settings" as Page, label: "Pengaturan umum", badge: null }].map((n) => (
               <button
                 key={n.id}
                 onClick={() => {
                   // Pindah menu: lupakan link chat supaya tidak terbuka lagi sendiri.
                   if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+                  if (n.id === "forms") {
+                    setFormsView("list");
+                    setFormsKey((k) => k + 1);
+                  }
                   setPage(n.id);
                 }}
                 className={cn(
@@ -181,6 +209,8 @@ export default function App() {
           {page === "ai" && <AIPage />}
           {page === "insights" && <InsightsPage />}
           {page === "optouts" && <OptOutsPage onCount={setStopCount} />}
+          {page === "forms" && <FormsPage key={formsKey} view={formsView} onView={setFormsView} onAttention={refreshForms} />}
+          {page === "settings" && <SettingsPage />}
           {page === "audit" && <AuditPage />}
           {page === "recap" && <RecapPage />}
           {page === "accounts" && <AccountsPage onGoServers={() => setPage("servers")} />}

@@ -8,12 +8,12 @@ import { useGuard } from "@/lib/session";
 const INFO: Record<McpEndpoint["kind"], { title: string; desc: string; name: string }> = {
   daily: {
     title: "MCP harian",
-    desc: "Untuk dipakai sehari-hari: baca chat, cari yang belum dibalas, kirim pesan (dua langkah), impor dan ubah leads, follow up.",
+    desc: "Untuk dipakai sehari-hari: baca chat, cari yang belum dibalas, kirim pesan (dua langkah), impor dan ubah leads, follow up, dan baca jawaban formulir.",
     name: "waha-leads",
   },
   admin: {
     title: "MCP admin",
-    desc: "Tool harian ditambah kelola nomor: buat sesi baru + QR, restart, dan stop. Pakai hanya saat perlu.",
+    desc: "Tool harian ditambah yang mengubah: nomor WhatsApp, AI dan otomatisasi, formulir, brand, dan hapus leads. Pakai hanya saat perlu.",
     name: "waha-leads-admin",
   },
 };

@@ -37,9 +37,9 @@ func Handler(a *app.App, connector ...*chatgpt.Module) http.Handler {
 	}
 
 	// Halaman status; hanya tepat "/", path lain tetap 404.
-	mux.HandleFunc("GET /{$}", home)
+	mux.HandleFunc("GET /{$}", home(a))
 	// Dashboard admin (SPA). "/dashboard" dialihkan mux ke "/dashboard/".
-	mux.Handle("GET "+webui.Prefix, webui.Handler())
+	mux.Handle("GET "+webui.Prefix, webui.Handler(brandIndex(a)))
 
 	// Token harian TIDAK bisa membuka /mcp/admin.
 	mux.Handle("/mcp", requireBearer(func(r *http.Request, tok string) bool {
@@ -122,6 +122,9 @@ func Handler(a *app.App, connector ...*chatgpt.Module) http.Handler {
 	registerFollowUp(mux, a, adminOnly)
 	registerInsight(mux, a, adminOnly)
 	registerAutoReply(mux, a, adminOnly)
+	registerBranding(mux, a, adminOnly)
+	registerForms(mux, a, adminOnly)
+	registerPublicForms(mux, a)
 	for _, m := range connector {
 		registerChatGPT(mux, m, adminOnly)
 	}
@@ -457,7 +460,7 @@ func Handler(a *app.App, connector ...*chatgpt.Module) http.Handler {
 	}))
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
-	return mux
+	return brandedNotFound(a, mux)
 }
 
 // mcpHandler menyajikan satu server MCP (tools) di path.

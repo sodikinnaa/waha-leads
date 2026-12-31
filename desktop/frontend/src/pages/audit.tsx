@@ -5,8 +5,8 @@ import { api, errorText, type AIUsageRow, type AuditEntry } from "@/lib/api";
 import { useGuard } from "@/lib/session";
 import { formatDateTime } from "@/lib/utils";
 
-const PURPOSE: Record<string, string> = { analisis: "Analisis leads", draft: "Draft follow up", coba_persona: "Coba persona", auto_balas: "Auto balas", coba_auto_balas: "Coba auto balas", tes: "Tes penyedia" };
-const ACTOR: Record<string, string> = { dashboard: "Dashboard", mcp: "MCP", "mcp-admin": "MCP admin", chatgpt: "ChatGPT", sistem: "Sistem" };
+const PURPOSE: Record<string, string> = { analisis: "Analisis leads", draft: "Draft follow up", coba_persona: "Coba persona", auto_balas: "Auto balas", coba_auto_balas: "Coba auto balas", tes: "Tes penyedia", analisis_form: "Analisis formulir" };
+const ACTOR: Record<string, string> = { dashboard: "Dashboard", mcp: "MCP", "mcp-admin": "MCP admin", chatgpt: "ChatGPT", sistem: "Sistem", workflow: "Workflow formulir" };
 const num = (n: number) => n.toLocaleString("id-ID");
 const usd = (n: number) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 

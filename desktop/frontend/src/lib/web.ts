@@ -291,6 +291,24 @@ export const webApi: Api = {
     a.download = name;
     a.click();
   },
+  Call: (method, path, body) => request(method, path, body),
+  Upload(path, fields, file) {
+    const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) form.set(k, v);
+    form.set("file", file, file.name);
+    return request("POST", path, form);
+  },
+  async Download(path, name) {
+    const { url } = await mediaURL(path);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  },
+  async Open(url) {
+    window.open(url, "_blank", "noopener");
+  },
   InboxAccounts: () => request("GET", "/api/inbox/accounts"),
   InboxChats: (server, session) => request("GET", `/api/inbox/chats?server=${enc(server)}&session=${enc(session)}`),
   DeleteChat: (server, session, chat) =>

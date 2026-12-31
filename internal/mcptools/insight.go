@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,13 +35,13 @@ func auditTools(a *app.App, actor string, tools func(name string) *server.Server
 			}
 			var target []string
 			args := req.GetArguments()
-			for _, k := range []string{"lead_id", "reply_id", "server", "session", "to", "name"} {
+			for _, k := range []string{"lead_id", "reply_id", "server", "session", "to", "name", "form_id", "field_id", "link_id", "response_id", "asset_id", "version"} {
 				if v, ok := args[k]; ok && fmt.Sprint(v) != "" {
 					target = append(target, fmt.Sprintf("%s=%v", k, v))
 				}
 			}
 			detail := ""
-			if name == "send_message" || name == "retry_auto_reply" || name == "save_persona" || name == "delete_session" || name == "delete_leads" || strings.HasPrefix(name, "configure_") || strings.HasPrefix(name, "toggle_") {
+			if name == "send_message" || name == "retry_auto_reply" || name == "save_persona" || name == "delete_session" || name == "delete_leads" || slices.Contains(formConfirms, name) || strings.HasPrefix(name, "configure_") || strings.HasPrefix(name, "toggle_") {
 				detail = "pratinjau"
 				if req.GetBool("dry_run", false) {
 					detail = "simulasi"
@@ -134,7 +135,7 @@ func registerInsightActions(s *server.MCPServer, a *app.App) {
 	s.AddTool(mcp.NewTool("analyze_lead",
 		mcp.WithDescription("Analisis satu leads sekarang: intent, tahap, ringkasan, dan ingatan diperbarui dari chat terakhirnya. "+
 			"Isi chat dikirim ke penyedia AI utama dan memakai kuotanya. Tidak mengirim pesan apa pun. "+
-			"Kalau kontak jelas minta tidak dihubungi lagi, nomornya dicatat STOP secara permanen."+onlyOnRequest),
+			"Kalau kontak jelas minta tidak dihubungi lagi, nomornya dicatat STOP sampai dibatalkan pemilik di dashboard."+onlyOnRequest),
 		argLead, mcp.WithDestructiveHintAnnotation(false),
 	), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, err := leadID(req)

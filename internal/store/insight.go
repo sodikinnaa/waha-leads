@@ -248,7 +248,7 @@ func (s *Store) LeadSignals(ctx context.Context, id int64) (*Signals, error) {
 
 // AnalyzedSignals: sinyal semua leads yang sudah dianalisis.
 func (s *Store) AnalyzedSignals(ctx context.Context) ([]Signals, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+insightCols+`, `+signalCols+` FROM lead_insights i JOIN leads ON leads.id = i.lead_id WHERE i.intent != ''`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+insightCols+`, `+signalCols+` FROM lead_insights i JOIN leads ON leads.id = i.lead_id WHERE i.intent != '' OR i.handover = 1`)
 	if err != nil {
 		return nil, err
 	}
@@ -265,7 +265,7 @@ func (s *Store) AnalyzedSignals(ctx context.Context) ([]Signals, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	leads, err := s.queryLeads(ctx, `SELECT `+leadCols+` FROM leads WHERE id IN (SELECT lead_id FROM lead_insights WHERE intent != '')`)
+	leads, err := s.queryLeads(ctx, `SELECT `+leadCols+` FROM leads WHERE id IN (SELECT lead_id FROM lead_insights WHERE intent != '' OR handover = 1)`)
 	if err != nil {
 		return nil, err
 	}

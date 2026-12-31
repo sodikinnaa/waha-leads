@@ -9,7 +9,7 @@ import { cn, relativeTime } from "@/lib/utils";
 
 const plain = (e: unknown) => String(e).replace(UNREACHABLE, "");
 
-/** Penyedia AI untuk auto follow up: ditambah sekali (key dan model), lalu dipilih. */
+/** Penyedia AI: ditambah sekali (key dan model), lalu dipilih. */
 export function AIPage() {
   const guard = useGuard();
   const [list, setList] = useState<AIProvider[] | null>(null);
@@ -56,14 +56,14 @@ export function AIPage() {
   const makeMain = (p: AIProvider) =>
     run(p, async () => {
       await guard(api.SetMainAI(p.id));
-      return `Auto follow up sekarang memakai ${p.name}.`;
+      return `AI sekarang memakai ${p.name}.`;
     });
 
   return (
     <div className="flex h-full min-w-0 flex-col">
       <header className="flex items-center gap-3 border-b border-line px-4 pt-4 pb-3">
         <h1 className="text-xl font-semibold">Penyedia AI</h1>
-        <span className="text-ink-3">Layanan yang menulis draft auto follow up</span>
+        <span className="text-ink-3">Dipakai auto follow up, auto balas, dan analisis</span>
         <Button className="ml-auto" variant={list?.length ? "secondary" : "primary"} onClick={() => setEditing("new")}>
           <Plus />
           Tambah penyedia

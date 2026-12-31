@@ -70,12 +70,18 @@ type App struct {
 
 	// Halaman Chat: cache daftar nomor dan nomor di balik @lid.
 	inbox inboxCache
+
+	brand brandState
+	codes codeBox
+	forms formState
+	// HookHTTP memanggil webhook formulir; hanya ke alamat publik.
+	HookHTTP *http.Client
 }
 
 // New membuat App dan memuat server dari database. Server di config.yaml
 // yang belum ada di database dimasukkan dulu (isian awal).
 func New(ctx context.Context, cfg *config.Config, st *store.Store, box *secret.Box) (*App, error) {
-	a := &App{Cfg: cfg, Store: st, Box: box, clients: map[string]*waha.Client{}, now: time.Now, pending: map[string]pendingSend{}, CheckGap: 700 * time.Millisecond, Fetcher: safeFetcher(), AIHTTP: aiHTTP(), followSkips: map[int64]time.Time{}, started: time.Now()}
+	a := &App{Cfg: cfg, Store: st, Box: box, clients: map[string]*waha.Client{}, now: time.Now, pending: map[string]pendingSend{}, CheckGap: 700 * time.Millisecond, Fetcher: safeFetcher(), AIHTTP: aiHTTP(), HookHTTP: hookHTTP(), forms: formState{kick: make(chan struct{}, 1)}, followSkips: map[int64]time.Time{}, started: time.Now()}
 	for _, s := range cfg.Servers {
 		enc, err := box.Encrypt(s.APIKey)
 		if err != nil {
@@ -521,6 +527,7 @@ func (a *App) ConfirmSend(ctx context.Context, code string) (*waha.Message, *pen
 	if err := a.Store.RecordSend(ctx, p.Server, p.Session, p.ChatID, p.Cold || p.Auto, a.now()); err != nil {
 		return msg, &p, fmt.Errorf("terkirim, tapi gagal dicatat: %w", err)
 	}
+	a.formLinkSent(ctx, code)
 	if keepErr != nil {
 		slog.Warn("file terkirim tapi gagal disimpan", "error", keepErr)
 		return msg, &p, fmt.Errorf("terkirim, tapi file tidak tersimpan di riwayat: %w", keepErr)
