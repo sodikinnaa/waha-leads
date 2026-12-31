@@ -21,6 +21,7 @@ func (m *monitorEnv) beat() {
 	m.app.FollowUpDraftTick(ctx)
 	m.app.FollowUpSendTick(ctx)
 	m.app.InsightTick(ctx)
+	m.app.RecapTick(ctx)
 }
 
 // tool memanggil tool admin dan membaca structuredContent-nya. Tidak satu pun
@@ -88,7 +89,7 @@ func TestMonitorKeadaan(t *testing.T) {
 	wantState(t, "auto balas", st.AutoReply.Health, app.StateHealthy)
 	wantState(t, "AI", st.AI.Health, app.StateHealthy)
 	if st.State != app.StateHealthy || len(st.Problems) > 0 || st.AI.Model != "model-a" || st.AutoReply.Numbers[0].Persona != "Ramah" ||
-		st.AutoReply.LastAutoReply == "" || st.AutoReply.Numbers[0].LastCustomerMessage == "" || len(st.Workers) != 4 {
+		st.AutoReply.LastAutoReply == "" || st.AutoReply.Numbers[0].LastCustomerMessage == "" || len(st.Workers) != 5 {
 		t.Fatalf("sehat: %+v %+v", st, st.AutoReply)
 	}
 

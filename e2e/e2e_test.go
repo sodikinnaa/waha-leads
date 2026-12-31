@@ -173,8 +173,8 @@ func TestEndToEnd(t *testing.T) {
 	// ---- MCP harian ----
 	daily := mcpClient(t, base+"/mcp", env(t, "E2E_MCP_TOKEN"))
 	names := toolNames(t, daily)
-	if len(names) != 33 {
-		t.Fatalf("MCP harian harus 33 tools, dapat %d: %v", len(names), names)
+	if len(names) != 35 {
+		t.Fatalf("MCP harian harus 35 tools, dapat %d: %v", len(names), names)
 	}
 	t.Logf("MCP harian: %d tools", len(names))
 	text, isErr, _ := call(t, daily, "list_accounts", nil)
@@ -184,8 +184,8 @@ func TestEndToEnd(t *testing.T) {
 
 	// ---- MCP admin: buat sesi di WAHA asli ----
 	adm := mcpClient(t, base+"/mcp/admin", env(t, "E2E_MCP_ADMIN_TOKEN"))
-	if n := len(toolNames(t, adm)); n != 57 {
-		t.Fatalf("MCP admin harus 57 tools, dapat %d", n)
+	if n := len(toolNames(t, adm)); n != 59 {
+		t.Fatalf("MCP admin harus 59 tools, dapat %d", n)
 	}
 	// Nama unik: logout di WAHA tidak menghapus sesi, jadi sisa tes lama bisa bentrok.
 	sess := fmt.Sprintf("e2e%d", time.Now().Unix()%1000000)

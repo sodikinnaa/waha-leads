@@ -24,11 +24,12 @@ import { FollowupsPage } from "@/pages/followups";
 import { LeadsPage } from "@/pages/leads";
 import { LoginPage } from "@/pages/login";
 import { McpPage } from "@/pages/mcp";
+import { RecapPage } from "@/pages/recap";
 import { ServersPage } from "@/pages/servers";
 import { StatsPage } from "@/pages/stats";
 import { TemplatesPage } from "@/pages/templates";
 
-type Page = "stats" | "optouts" | "chat" | "followups" | "leads" | "templates" | "files" | "autosend" | "autofollowup" | "autoreply" | "personas" | "ai" | "insights" | "forms" | "settings" | "audit" | "accounts" | "servers" | "chatgpt" | "mcp";
+type Page = "stats" | "optouts" | "chat" | "followups" | "leads" | "templates" | "files" | "autosend" | "autofollowup" | "autoreply" | "personas" | "ai" | "insights" | "forms" | "settings" | "audit" | "recap" | "accounts" | "servers" | "chatgpt" | "mcp";
 
 export default function App() {
   // Web: tetap masuk setelah refresh dan di tab baru selama token tersimpan.
@@ -141,6 +142,7 @@ export default function App() {
     { id: "autofollowup", label: "Auto follow up" },
     { id: "autoreply", label: "Auto balas" },
     { id: "personas", label: "Persona" },
+    { id: "recap", label: "Rekap grup" },
     { id: "accounts", label: "Nomor WhatsApp" },
   ];
 
@@ -210,6 +212,7 @@ export default function App() {
           {page === "forms" && <FormsPage key={formsKey} view={formsView} onView={setFormsView} onAttention={refreshForms} />}
           {page === "settings" && <SettingsPage />}
           {page === "audit" && <AuditPage />}
+          {page === "recap" && <RecapPage />}
           {page === "accounts" && <AccountsPage onGoServers={() => setPage("servers")} />}
           {page === "servers" && <ServersPage onChanged={refreshServers} />}
           {page === "chatgpt" && <ChatGPTPage />}

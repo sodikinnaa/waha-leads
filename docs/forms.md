@@ -43,7 +43,7 @@ Memakai penyedia dan model AI utama yang sudah dipilih. Bawaannya mati per formu
 - Mengirim link lewat WhatsApp memakai jalur `send_message` yang sudah ada: pratinjau, konfirmasi, jeda kontak baru, dan kontak STOP ditolak.
 - Mengisi formulir tidak dianggap setuju menerima promosi, dan tidak membatalkan STOP.
 - Kiriman ganda dikenali dari kunci kiriman. Batas per IP per menit: 240 buka, 30 kirim, 20 unggah. Ada jebakan robot tanpa CAPTCHA.
-- File pengisi: JPG, PNG, PDF; jenisnya diperiksa dari isi, disimpan di luar folder publik, dan hanya bisa diunduh admin. File yang tidak jadi dikirim dibuang setelah 24 jam.
+- File pengisi: JPG, PNG, PDF; jenisnya diperiksa dari isi, disimpan di luar folder publik, dan hanya bisa diunduh admin. File yang tidak jadi dikirim dibuang setelah 24 jam. Unggahan ditolak sementara kalau yang belum dikirim mencapai 300 file per formulir atau 1 GB untuk semua formulir, atau sisa disk kurang dari 512 MB, supaya database tidak kehabisan ruang.
 - Gambar brand: JPG atau PNG sampai 2 MB. SVG ditolak.
 - Ekspor CSV dan Excel menetralkan isian yang diawali `=`, `+`, `-`, atau `@`.
 
@@ -83,14 +83,14 @@ Semua tabel baru, dibuat otomatis saat server menyala (`CREATE TABLE IF NOT EXIS
 | `lead_tags`, `lead_fields` | Tag dan data tambahan leads |
 | `brand_assets` | Keterangan gambar brand; pengaturannya di tabel `settings` |
 
-File ada di folder data yang sama dengan database (`media/forms` dan `media/brand`), jadi ikut volume `app-data`.
+File ada di folder data yang sama dengan database (`media/forms` dan `media/brand`): `/opt/waha-leads/data` di pemasangan systemd, volume `app-data` di Docker.
 
 ## Pasang
 
 Tidak ada variabel lingkungan baru dan tidak ada langkah migrasi.
 
-1. Cadangkan volume `app-data` (database dan `media`).
-2. Merge ke `main`. GitHub Actions menguji, membangun image, lalu memasangnya; kalau pemeriksaan kesehatan gagal, image sebelumnya dipasang lagi.
+1. Cadangkan folder data (database dan `media`).
+2. Merge ke `main`. GitHub Actions menguji, membangun binary, lalu memasangnya; kalau pemeriksaan kesehatan gagal, binary sebelumnya dipasang lagi. Pemasangan Docker: jalankan ulang `deploy/install.sh`.
 3. Buka **Pengaturan umum**, isi nama dan logo. Selama kosong, tampilan memakai nama bawaan. Isi alamat publik hanya kalau formulir memakai domain lain; domain itu harus sudah mengarah ke aplikasi ini.
 4. Buat satu formulir percobaan, terbitkan, isi sendiri, lalu tutup.
 
@@ -98,10 +98,10 @@ Nama brand di petunjuk MCP dan ChatGPT dibaca saat server menyala, jadi perubaha
 
 ## Kembali ke versi lama
 
-Di server, pasang lagi image sebelumnya:
+Di server, pasang lagi binary sebelumnya (disimpan tiap deploy sebagai `server.prev`):
 
 ```bash
-cd /home/ubuntu/waha-leads && docker image tag waha-leads-app:previous waha-leads-app:latest && docker compose -f docker-compose.gemari.yml up -d --no-build
+cd /opt/waha-leads && cp -f server.prev server.new && mv -f server.new server && sudo systemctl restart waha-leads
 ```
 
 Lalu revert merge-nya di GitHub supaya deploy berikutnya tidak memasangnya lagi. Database tidak perlu dikembalikan: versi lama mengabaikan tabel baru, dan isinya tetap ada kalau fitur ini dipasang lagi. Selama versi lama berjalan, semua link `/f/...` tidak bisa dibuka.

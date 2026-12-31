@@ -147,6 +147,19 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS events_day ON events(kind, day);
 CREATE INDEX IF NOT EXISTS events_ts ON events(ts);
+
+-- Log tiap percobaan kirim rekap leads ke grup internal.
+CREATE TABLE IF NOT EXISTS recap_log (
+	id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	ts      INTEGER NOT NULL,
+	slot    TEXT NOT NULL,
+	server  TEXT NOT NULL DEFAULT '',
+	session TEXT NOT NULL DEFAULT '',
+	chat_id TEXT NOT NULL,
+	ok      INTEGER NOT NULL,
+	error   TEXT NOT NULL DEFAULT '',
+	body    TEXT NOT NULL DEFAULT ''
+);
 `
 
 func Open(path string) (*Store, error) {

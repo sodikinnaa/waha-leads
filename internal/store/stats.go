@@ -454,6 +454,9 @@ func (s *Store) PurgeEvents(ctx context.Context, now time.Time, keep int) (int64
 		return 0, nil
 	}
 	cut := now.In(WIB).AddDate(0, 0, -keep).Unix()
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM recap_log WHERE ts < ?`, cut); err != nil {
+		return 0, err
+	}
 	res, err := s.db.ExecContext(ctx, `DELETE FROM events WHERE ts < ?`, cut)
 	if err != nil {
 		return 0, err

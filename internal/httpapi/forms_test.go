@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/sodikinnaa/waha-leads/internal/app"
+	"github.com/sodikinnaa/waha-leads/internal/forms"
 	"github.com/sodikinnaa/waha-leads/internal/store"
 )
 
@@ -971,6 +972,31 @@ func TestFileFormulir(t *testing.T) {
 	fe.ok("DELETE", fmt.Sprintf("/api/form-responses/%d", r.ID), nil, nil)
 	if code, _ := fe.get(file, "Authorization", "Bearer "+fe.token()); code != 404 {
 		t.Errorf("file jawaban terhapus: %d", code)
+	}
+}
+
+// Unggahan yang belum dikirim dibatasi untuk semua formulir sekaligus, supaya
+// orang luar tidak bisa memenuhi disk yang juga dipakai database.
+func TestBatasUnggahanFormulir(t *testing.T) {
+	fe := setupForms(t)
+	const def = `{"title":"Berkas","sections":[{"id":"s","fields":[{"id":"ktp","type":"file","label":"KTP"}]}]}`
+	one, two := fe.form(def, nil, nil, true), fe.form(def, nil, nil, true)
+	up := func(f testForm) (int, string) {
+		code, out := fe.upload("/f/"+f.Slug+"/upload", "", map[string]string{"field": "ktp"}, "a.png", pngOf(8, 8))
+		msg, _ := out["error"].(string)
+		return code, msg
+	}
+	big := forms.FileRef{ID: "besar", Name: "a.pdf", Mimetype: "application/pdf", Size: 1 << 30}
+	if err := fe.app.Store.AddFormFile(context.Background(), one.ID, "ktp", big, fe.now); err != nil {
+		t.Fatal(err)
+	}
+	if code, msg := up(two); code != 400 || !strings.Contains(msg, "penuh") {
+		t.Fatalf("harus ditolak: %d %q", code, msg)
+	}
+	fe.now = fe.now.Add(25 * time.Hour)
+	fe.app.CleanForms(context.Background())
+	if code, msg := up(two); code != 200 {
+		t.Fatalf("setelah dibersihkan harus bisa lagi: %d %q", code, msg)
 	}
 }
 

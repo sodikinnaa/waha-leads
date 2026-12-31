@@ -79,6 +79,7 @@ func main() {
 	go a.RunInsight(ctx)   // analisis balasan leads oleh AI; bawaannya mati
 	go a.RunAutoReply(ctx) // balasan AI untuk pesan masuk; bawaannya mati
 	go a.RunForms(ctx)     // workflow dan analisis formulir; tidak mengirim WhatsApp
+	go a.RunRecap(ctx)     // rekap leads tiap jam ke grup; juga bawaannya mati
 	go connector.Run(ctx)  // bersihkan data OAuth kedaluwarsa tiap jam
 	<-ctx.Done()
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)

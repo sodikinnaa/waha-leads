@@ -32,6 +32,7 @@ Dokumen ini mencatat semua fitur yang ada. Sumbernya kode, bukan rencana.
 | Persona | PS-01, PS-02 | Ada di kode |
 | Auto balas | AB-01 sampai AB-12 | Ada di kode |
 | Auto follow up | AF-01 sampai AF-05 | Ada di kode |
+| Rekap grup | US-20 sampai US-22 | Ada di kode |
 | Intelijen leads | IL-01 sampai IL-04 | Ada di kode |
 | Formulir | FR-01 sampai FR-27 | Ada di kode |
 | Biaya AI, audit, pemantauan | BA-01, BA-02, MN-01 sampai MN-03 | Ada di kode |
@@ -619,6 +620,29 @@ Sebagai pemilik, saya ingin mengatur auto follow up dari Claude atau ChatGPT, su
 - [x] `configure_followup`, `toggle_followup`, dan `test_followup` (simulasi) ada di admin dan ChatGPT. `dry_run` tersedia untuk dua yang pertama.
 - [x] Dua langkah dipakai saat mode otomatis, atau kalau ada draft yang sudah disetujui dan akan ikut terkirim. Mematikan langsung berlaku.
 
+## Rekap grup
+
+### US-20: Rekap leads tiap jam ke grup
+
+Sebagai admin, saya ingin rekap leads per nomor terkirim tiap jam ke grup internal, lengkap dengan leads yang perlu di-follow up, supaya tim tahu keadaan tanpa membuka dashboard.
+
+- [x] Bawaannya mati, dan ada pratinjau yang tidak mengirim apa pun.
+- [x] Berisi angka hari ini per nomor, antrian, status auto kirim, dan leads yang perlu di-follow up. Kontak STOP tidak ikut.
+- [x] Tidak masuk statistik kirim dan tidak kena jeda kontak baru.
+
+### US-21: Atur grup, jam, dan nomor pengirim
+
+Sebagai admin, saya ingin memilih satu atau beberapa grup dari daftar, mengatur jam aktif, dan nomor cadangan serta melihat log kirimannya, supaya rekap tetap jalan saat nomor utama mati.
+
+- [x] Cadangan dipakai kalau nomor utama mati atau WAHA menolak kirim. Kiriman yang hasilnya tidak pasti tidak diulang.
+- [x] Yang pasti gagal dicoba lagi tiap 10 menit, paling banyak 3 kali per jam, dan hanya ke grup yang belum menerima.
+
+### US-22: Rekap lewat Claude
+
+Sebagai pemilik, saya ingin Claude bisa mengambil rekap per nomor dan riwayatnya, supaya bisa ditanyakan kapan saja.
+
+- [x] `recap` untuk semua nomor atau satu nomor, dan `recap_history` untuk riwayat kirimannya. Keduanya hanya membaca.
+
 ## Intelijen leads
 
 ### IL-01: Urutkan leads yang paling menjanjikan
@@ -1073,6 +1097,7 @@ Sebagai admin, saya ingin memasang sistem dengan satu perintah, supaya tidak per
 | Auto follow up | AF-01 sampai AF-04, AI-02 |
 | Auto balas | AB-01 sampai AB-11 |
 | Persona | PS-01 |
+| Rekap grup | US-20, US-21 |
 | Nomor WhatsApp | US-16, US-17 |
 | Server WAHA | US-17, NW-01 |
 | Penyedia AI | AI-01 sampai AI-03 |
@@ -1106,6 +1131,8 @@ Sebagai admin, saya ingin memasang sistem dengan satu perintah, supaya tidak per
 | `render_template` | Semua | US-11 |
 | `autosend_status` | Semua | US-12, US-13 |
 | `stats` | Semua | US-15 |
+| `recap` | Semua | US-22 |
+| `recap_history` | Semua | US-21, US-22 |
 | `list_ai_providers` | Semua | AI-03 |
 | `check_ai_health` | Semua | AI-03 |
 | `list_ai_models` | Semua | AI-03 |

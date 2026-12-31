@@ -33,8 +33,12 @@ CREATE TABLE IF NOT EXISTS opt_out_allows (
 	allowed_at INTEGER NOT NULL
 );`
 
-// notOptedOut: syarat SQL untuk tabel leads.
-const notOptedOut = `phone NOT IN (SELECT phone FROM opt_outs)`
+// notOptedOut: syarat SQL untuk tabel leads. notStopped: yang masih perlu
+// dicek orang tetap ikut.
+const (
+	notOptedOut = `phone NOT IN (SELECT phone FROM opt_outs)`
+	notStopped  = `phone NOT IN (SELECT phone FROM opt_outs WHERE review = 0)`
+)
 
 // optOutReason tampil sebagai alasan leads dilewati auto kirim.
 const optOutReason = "Kontak ini pernah membalas STOP, jadi tidak dikirimi auto kirim."

@@ -150,6 +150,7 @@
   const nodes = {}; // id isian → { box, error }
   let at = 0;
   let busy = false;
+  let uploading = 0;
 
   function h(tag, attrs, ...kids) {
     const el = document.createElement(tag);
@@ -295,17 +296,23 @@
         body.set("field", f.id);
         body.set("file", picked, picked.name);
         status.textContent = "Mengunggah…";
+        uploading++;
         try {
           const r = await fetch(base + "/upload", { method: "POST", body });
           const out = await r.json();
           if (!r.ok) throw out.error;
           errors[f.id] = "";
           showError(f.id);
+          data.files[f.id] = out.name; // tetap tampil kalau bagian ini dibuka lagi
           set(f, out.id);
           status.textContent = "Terlampir: " + out.name;
+          formError("");
         } catch (e) {
-          status.textContent = "Belum ada file.";
+          // File yang sudah terunggah sebelumnya masih terlampir.
+          status.textContent = data.files[f.id] ? "Terlampir: " + data.files[f.id] : "Belum ada file.";
           fail(typeof e === "string" ? e : "Gagal mengunggah. Cek koneksi internet lalu coba lagi.");
+        } finally {
+          uploading--;
         }
       },
     });
@@ -421,6 +428,8 @@
       return render(true);
     }
     if (data.preview) return formError("Ini hanya pratinjau; jawaban tidak dikirim.");
+    // Tanpa ini, file yang belum selesai diunggah hilang tanpa pemberitahuan.
+    if (uploading) return formError("File masih diunggah. Tunggu sampai selesai, lalu kirim lagi.");
     busy = true;
     const button = document.getElementById("next");
     button.disabled = true;

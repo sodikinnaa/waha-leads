@@ -158,6 +158,12 @@ func (s *Store) PendingFormFiles(ctx context.Context, formID, responseID int64) 
 	return files, fields, rows.Err()
 }
 
+// LooseFileBytes: ukuran semua unggahan yang belum dilampirkan ke jawaban.
+func (s *Store) LooseFileBytes(ctx context.Context) (n int64, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(size), 0) FROM form_files WHERE response_id IS NULL`).Scan(&n)
+	return n, err
+}
+
 // ResponseFile: file yang terlampir di satu jawaban.
 func (s *Store) ResponseFile(ctx context.Context, responseID int64, id string) (*forms.FileRef, error) {
 	f := forms.FileRef{ID: id}

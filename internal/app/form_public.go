@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -238,6 +239,13 @@ func publicErrorf(format string, args ...any) error { return PublicError(fmt.Spr
 
 const errSpam = PublicError("Kiriman terlalu cepat atau tidak dikenali. Tunggu beberapa detik lalu kirim lagi.")
 
+const errUploadFull = PublicError("Unggahan sedang penuh. Coba lagi nanti.")
+
+const (
+	maxLooseBytes = 1 << 30   // unggahan yang belum dikirim, semua formulir
+	minDiskFree   = 512 << 20 // sisa disk yang disisakan untuk database
+)
+
 const (
 	minFillTime = 2 * time.Second
 	maxFillTime = 7 * 24 * time.Hour
@@ -387,7 +395,18 @@ func (a *App) UploadFormFile(ctx context.Context, p *PublicForm, fieldID, filena
 	if loose, _, err := a.Store.PendingFormFiles(ctx, p.Form.ID, 0); err != nil {
 		return nil, err
 	} else if len(loose) >= 300 {
-		return nil, PublicError("Unggahan sedang penuh. Coba lagi nanti.")
+		return nil, errUploadFull
+	}
+	if used, err := a.Store.LooseFileBytes(ctx); err != nil {
+		return nil, err
+	} else if used+int64(len(data)) > maxLooseBytes {
+		return nil, errUploadFull
+	}
+	// Database ada di disk yang sama. Kalau disk penuh, chat dan leads ikut
+	// berhenti tercatat, jadi unggahan ditolak lebih dulu.
+	if free, ok := diskFree(filepath.Dir(a.Cfg.DBPath)); ok && free < minDiskFree {
+		slog.Warn("unggahan formulir ditolak: disk hampir penuh", "sisa_mb", free>>20)
+		return nil, errUploadFull
 	}
 	ref := forms.FileRef{ID: rand.Text(), Name: cleanFilename(filename, mimetype), Mimetype: mimetype, Size: int64(len(data))}
 	if err := os.MkdirAll(a.formDir(), 0o700); err != nil {

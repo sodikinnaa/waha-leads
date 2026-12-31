@@ -13,9 +13,9 @@ WhatsApp ──► WAHA (beberapa server, beberapa nomor) ──webhook──►
 
 | Endpoint | Token | Tools |
 | --- | --- | --- |
-| `/mcp` | `MCP_TOKEN` | 49 tools harian |
-| `/mcp/admin` | `MCP_ADMIN_TOKEN` atau token login admin | 49 tools harian + 50 tools admin |
-| `/mcp/chatgpt` | Login OAuth dengan akun admin | 97 tools: harian, kelola nomor, AI, template, hapus leads, dan formulir |
+| `/mcp` | `MCP_TOKEN` | 51 tools harian |
+| `/mcp/admin` | `MCP_ADMIN_TOKEN` atau token login admin | 51 tools harian + 50 tools admin |
+| `/mcp/chatgpt` | Login OAuth dengan akun admin | 99 tools: harian, kelola nomor, AI, template, hapus leads, dan formulir |
 
 Harian:
 
@@ -33,7 +33,7 @@ Harian:
 
 Admin: `create_session` (buat nomor baru + QR), `get_qr`, `start_session`, `restart_session`, `set_chat_store`, `set_webhook`, `stop_session`, dan `delete_session`. `set_chat_store`, `set_webhook`, dan `stop_session` wajib `confirm=true`; `delete_session` dua langkah seperti `send_message`: panggilan pertama hanya pratinjau + `confirm_code` (10 menit, sekali pakai, hanya untuk sesi itu). Sesi yang QR-nya tidak sempat di-scan berstatus `FAILED` dan dipulihkan dengan `restart_session`. Di ChatGPT, `get_qr` bernama `get_session_qr`; `set_webhook` dan `stop_session` tidak ada.
 
-Juga `list_templates`, `render_template`, `autosend_status`, `stats`, `check_numbers`, `list_files`, dan `upload_file` (dijelaskan di bawah).
+Juga `list_templates`, `render_template`, `autosend_status`, `stats`, `check_numbers`, `list_files`, `upload_file`, `recap`, dan `recap_history` (dijelaskan di bawah).
 
 **AI di MCP.** Semua endpoint: `list_ai_providers`, `check_ai_health` (mengetes tiap penyedia dengan modelnya), `list_ai_models`, `list_personas`, dan `followup_status`. Hanya di ChatGPT dan admin: `select_ai` (pilih penyedia dan model; dites dulu, dan tidak berubah kalau gagal) dan `save_persona` (mengganti persona lama perlu `confirm=true`). API key hanya diisi dari dashboard.
 
@@ -63,7 +63,7 @@ Juga `list_templates`, `render_template`, `autosend_status`, `stats`, `check_num
 
 Yang terbuka: tools harian, tools AI, template, hapus leads, dan formulir, ditambah `create_session`, `get_session_qr`, `start_session`, `restart_session`, `set_chat_store`, dan `delete_session`. `set_chat_store` menyalakan atau mematikan penyimpanan chat (NOWEB store) dan full sync. `get_session_qr` menampilkan QR sebagai widget yang memperbarui diri (MCP Apps), dengan bantuan `get_session_status` yang khusus widget. Setelah tools berubah, muat ulang plugin di chatgpt.com/plugins. Semua sambungan putus bila username atau password admin diganti. Reverse proxy harus meneruskan `/.well-known/oauth-*` dan mengirim `X-Forwarded-For`. Tanpa `PUBLIC_URL` https, path connector dijawab 503 dan layanan lain tetap jalan. Rancangan, keamanan, dan semua pengaturan: [docs/chatgpt-connector.md](docs/chatgpt-connector.md).
 
-**Link ruang chat per leads.** `https://<DOMAIN>/dashboard/#chat/<id leads>` langsung membuka chat leads itu lewat nomor yang memegangnya (login dulu kalau belum). Tombol **Salin link** ada di kepala ruang chat. MCP memberikannya sebagai `chat_link` (`get_lead`) atau `chat_link_pola` (`list_leads`, `list_followups`), diambil dari `PUBLIC_URL`. Ruang chat juga menampilkan balasan yang tercatat lewat ID `@lid`.
+**Link ruang chat per leads.** `https://<DOMAIN>/dashboard/#chat/<id leads>` langsung membuka chat leads itu lewat nomor yang memegangnya (login dulu kalau belum). Tombol **Salin link** ada di kepala ruang chat. MCP memberikannya sebagai `chat_link` (`get_lead`, `recap`) atau `chat_link_pola` (`list_leads`, `list_followups`), diambil dari `PUBLIC_URL`. Ruang chat juga menampilkan balasan yang tercatat lewat ID `@lid`.
 
 **Balasan cepat.** Ketik `/` di awal kotak ketik halaman Chat untuk memilih kalimat tersimpan (saring dengan mengetik shortcut-nya, ↑↓ lalu Enter/Tab atau klik; Esc menutup). Memilih hanya mengisi kotak ketik, tidak pernah mengirim. `{nama}`, `{kategori}`, `{alamat}`, `{nomor}` diisi dari leads yang sedang dibuka; yang kosong dihapus. Tambah/ubah/hapus lewat tombol **Tambah** / **Kelola** di daftar itu (terpisah dari template auto kirim; API: `/api/quick-replies`, khusus admin).
 
@@ -106,7 +106,7 @@ Di dashboard, halaman Chat: tombol lampiran, tarik-lepas, atau tempel. JPG, PNG,
 ## Kontak STOP
 
 - **Jelas minta berhenti** (seluruh pesannya, misalnya `STOP`, `stop ya kak`, `jangan hubungi saya lagi`, `hapus nomor saya`): nomornya tidak dikirimi auto kirim, auto follow up, atau auto balas lagi, juga setelah chat atau leads-nya dihapus.
-- **Belum pasti** (kata-katanya mirip, tapi ada isi lain, misalnya `gak usah kirim brosur lagi, saya mau daftar`): kiriman otomatis ditahan dan kontaknya masuk **Perlu diputuskan** di menu *Kontak STOP*. Kalau auto balas menyala, pesannya juga masuk *Perlu dijawab CS*.
+- **Belum pasti** (kata-katanya mirip, tapi ada isi lain, misalnya `gak usah kirim brosur lagi, saya mau daftar`): kiriman otomatis ditahan dan kontaknya masuk **Perlu diputuskan** di menu *Kontak STOP*. Kalau auto balas menyala, pesannya juga masuk *Perlu dijawab CS*. Leads-nya tetap ikut rekap.
 - **Batalkan** dari menu itu atau dari panel leads. Pesan lama tidak dihitung lagi; STOP yang baru tetap berlaku. Tercatat di audit log.
 - Saat pertama kali dibuka, nomor yang diblokir versi lama dinilai ulang dari pesannya. Yang belum pasti pindah ke *Perlu diputuskan*, bukan langsung dibuka.
 
@@ -177,6 +177,16 @@ API (admin): `/api/ai/providers`, `/api/ai/models`, `/api/personas`, `/api/perso
 Menu **Formulir** membuat formulir apa saja (pendaftaran, survei, kebutuhan pelanggan, dan lainnya) dengan link umum atau link personal per leads, logika, workflow, ekspor, dan analisis. Formulir baru hanya menyimpan jawaban; tidak ada yang mengirim WhatsApp otomatis. Menu **Pengaturan umum** mengatur nama, logo, favicon, warna, kontak, dan teks kebijakan untuk dashboard dan semua halaman publik, langsung berlaku tanpa build ulang.
 
 Cara kerja, endpoint, tabel, cara pasang, dan cara kembali ke versi lama: [docs/forms.md](docs/forms.md). User story semua fitur: [docs/user-stories.md](docs/user-stories.md).
+
+## Rekap leads otomatis ke grup
+
+Tiap jam, di jam aktif WIB, server mengirim satu pesan rekap lewat WAHA ke grup-grup WhatsApp internal yang dipilih. **Bawaannya mati**; nyalakan dari dashboard, menu *Rekap grup* (ada pratinjau yang tidak mengirim apa pun).
+
+- **Isi**: judul tanggal dan jam; satu baris per nomor kita (nomor HP, terkirim, gagal, balasan, STOP hari ini); total, minat/tidak minat, antrian, status auto kirim; lalu **Perlu di-follow up**.
+- **Leads terbuka** = status `membalas` atau `minat`, ditambah yang jadwal follow up-nya jatuh tempo (kecuali `deal`/`tidak_minat`). Kontak yang pernah membalas STOP (diingat per nomor, juga setelah chat atau leads-nya dihapus) dan nomor kita sendiri tidak ikut. Urut dari yang paling lama tidak ada pesan; "topik" adalah potongan pesan terakhir di chat itu. Balasan otomatis ikut terhitung sebagai balasan, jadi tandai `tidak_minat` leads yang sudah selesai supaya daftarnya tetap pendek.
+- **Pengaturan**: grup tujuan, boleh lebih dari satu, dicentang dari daftar grup yang dibaca dari WAHA (bawaan "All Sodikin Nomor"), jam aktif (bawaan 05–21), nomor pengirim (bawaan `sodikin-leads-4`) dan cadangan berurutan (bawaan `sodikin-leads-4-realme-2`, `sodikin-leads-2`). Nomor yang mengirim harus anggota grupnya; tiap grup dicoba sendiri-sendiri, dan coba ulang hanya untuk grup yang belum menerima. Daftar grup dibaca dari nomor yang webhook-nya terpasang serta nomor pengirim dan cadangan. Cadangan dipakai kalau sesi utama tidak `WORKING` atau WAHA menolak kirim. Kalau koneksi ke WAHA putus di tengah kirim, tidak dikirim ulang supaya grup tidak dapat dobel. Kalau pasti tidak terkirim, dicoba lagi tiap 10 menit, paling banyak 3 kali per jam.
+- **Log**: tiap percobaan dicatat (disimpan 120 hari). Kiriman rekap tidak masuk statistik kirim dan tidak kena jeda kontak baru.
+- **MCP** (hanya baca): `recap` (semua nomor, atau satu lewat `session`/`phone`) dan `recap_history`.
 
 ## Menjalankan di server (production)
 

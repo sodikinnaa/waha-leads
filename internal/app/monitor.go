@@ -71,13 +71,14 @@ const (
 	workDraft   = "follow_up_writer"
 	workSend    = "sender"
 	workInsight = "lead_analysis"
+	workRecap   = "group_recap"
 
 	// beatLate: proses yang tidak berputar selama ini dianggap macet. Satu putaran
 	// bisa lama karena menunggu AI.
 	beatLate = 10 * time.Minute
 )
 
-var workers = []string{workReply, workDraft, workSend, workInsight}
+var workers = []string{workReply, workDraft, workSend, workInsight, workRecap}
 
 type heartbeat struct {
 	mu   sync.Mutex
@@ -495,7 +496,11 @@ func (a *App) SystemStatus(ctx context.Context, acc store.Account) (*SystemStatu
 	if err != nil {
 		return nil, err
 	}
-	out.Features["auto_send"], out.Features["lead_analysis"] = send.Enabled, ins.Enabled
+	rec, err := a.RecapConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out.Features["auto_send"], out.Features["lead_analysis"], out.Features["group_recap"] = send.Enabled, ins.Enabled, rec.Enabled
 	for _, name := range workers {
 		ok, last := a.alive(name)
 		out.Workers = append(out.Workers, WorkerState{Name: name, Running: ok, LastBeat: at(last)})
